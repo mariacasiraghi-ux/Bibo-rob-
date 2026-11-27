@@ -16,6 +16,7 @@ for caminho in (str(RAIZ_PROJETO), str(PASTA_CEREBRO)):
 
 from conversa import ConversaBibo
 from controlador import ControladorBibo
+from esp32.esp32_virtual import ESP32Virtual
 
 app = Flask(__name__)
 
@@ -42,7 +43,7 @@ controle_lock = threading.RLock()
 sessao_controle_ativa = None
 geracao_controle = 0
 sequencia_controle = 0
-DIRECOES_PERMITIDAS = {"frente", "tras", "esquerda", "direita"}
+DIRECOES_PERMITIDAS = ESP32Virtual.MOVIMENTOS_VALIDOS
 
 
 @app.route("/api/status", methods=["GET"])
@@ -182,7 +183,7 @@ def iniciar_sessao_controle():
 def movimento():
     dados = request.get_json(silent=True)
     campos = {"comando", "sessao", "geracao", "sequencia"}
-    if not isinstance(dados, dict) or set(dados) != campos:
+    if not isinstance(dados, dict) or set(dados) not in (campos, campos | {"velocidade"}):
         return jsonify({"erro": "Dados de movimento invalidos."}), 400
 
     comando = dados["comando"]
@@ -195,6 +196,13 @@ def movimento():
         or dados["sequencia"] <= 0
     ):
         return jsonify({"erro": "Sessao, geracao ou sequencia invalida."}), 400
+
+    comando_motor = {"sistema": "motores", "acao": comando}
+    if "velocidade" in dados:
+        velocidade = dados["velocidade"]
+        if type(velocidade) is not int or not 1 <= velocidade <= 100:
+            return jsonify({"erro": "Velocidade deve ser um inteiro entre 1 e 100."}), 400
+        comando_motor["parametros"] = {"velocidade": velocidade}
 
     global sequencia_controle
     with controle_lock:
@@ -210,7 +218,7 @@ def movimento():
         sequencia_controle = dados["sequencia"]
         try:
             resultado = controlador.enviar_comando(
-                {"sistema": "motores", "acao": comando},
+                comando_motor,
                 sincronizar_estado=False
             )
         except Exception as erro:

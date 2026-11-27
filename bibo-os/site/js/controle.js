@@ -27,6 +27,10 @@ document.addEventListener("DOMContentLoaded", () => {
     tras: "Recuando",
     esquerda: "Virando à esquerda",
     direita: "Virando à direita",
+    frente_esquerda: "Avançando à esquerda",
+    frente_direita: "Avançando à direita",
+    tras_esquerda: "Recuando à esquerda",
+    tras_direita: "Recuando à direita",
     acenar: "Acenando",
     dancar: "Dançando",
     feliz: "Expressão feliz",
@@ -45,6 +49,12 @@ document.addEventListener("DOMContentLoaded", () => {
     arrowright: "direita"
   };
 
+  const direcoesJoystick = [
+    "direita", "tras_direita", "tras", "tras_esquerda",
+    "esquerda", "frente_esquerda", "frente", "frente_direita"
+  ];
+  const intervaloJoystick = 100;
+
   let velocidade = 50;
   let movimento = "parar";
   let fonteAtiva = null;
@@ -53,6 +63,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let timerAcao = null;
   let sessaoControle = null;
   let movimentoRemoto = null;
+  let movimentoEmAndamento = false;
+  let ultimoEnvioMovimento = -Infinity;
 
   // MENU RESPONSIVO
 
@@ -117,8 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
       );
     });
 
-    if (["frente", "tras", "esquerda", "direita"]
-        .includes(movimento)) {
+    if (direcoesJoystick.includes(movimento)) {
       robo.classList.add("moving");
     }
 
@@ -135,7 +146,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function definirMovimento(novo, fonte = null) {
+  function definirMovimento(novo, fonte = null, intensidade = velocidade) {
     if (!nomes[novo]) return;
 
     limparTimer();
@@ -146,13 +157,7 @@ document.addEventListener("DOMContentLoaded", () => {
     atualizarVisual();
     registrarComando(nomes[novo]);
 
-    const emMovimento = [
-      "frente", "tras", "esquerda", "direita"
-    ].includes(novo);
-
-    compartilharVelocidade(
-      emMovimento ? velocidade : 0
-    );
+    compartilharVelocidade(direcoesJoystick.includes(novo) ? intensidade : 0);
   }
 
   function centralizarJoystick() {
@@ -160,14 +165,17 @@ document.addEventListener("DOMContentLoaded", () => {
     handle.style.top = "50%";
   }
 
-  function pararTudo() {
+  function pararMovimentoRemoto() {
     const remoto = movimentoRemoto;
     if (remoto) {
-      clearInterval(remoto.timer);
+      clearTimeout(remoto.timer);
       movimentoRemoto = null;
       enviarParadaOrdenada(remoto.sessao);
     }
+  }
 
+  function pararTudo() {
+    pararMovimentoRemoto();
     pointerAtivo = null;
     teclaAtiva = null;
     centralizarJoystick();
@@ -175,12 +183,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function abrirSessaoControle() {
+    const anterior = sessaoControle;
     const sessao = {
       id: crypto.randomUUID(),
       geracao: null,
       sequencia: 0
     };
     sessao.pronta = (async () => {
+      // Uma abertura atrasada não pode substituir uma sessão mais nova desta página.
+      if (anterior) await anterior.pronta.catch(() => {});
       const resposta = await fetch(
         "http://127.0.0.1:5001/api/controle/sessao",
         {
@@ -199,32 +210,30 @@ document.addEventListener("DOMContentLoaded", () => {
     return sessao;
   }
 
-  async function enviarComandoOrdenado(endpoint, comando, sessao) {
+  async function enviarComandoOrdenado(endpoint, comando, sessao, intensidade) {
     const sequencia = ++sessao.sequencia;
-    try {
-      await sessao.pronta;
-      const resposta = await fetch(
-        "http://127.0.0.1:5001" + endpoint,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            comando,
-            sessao: sessao.id,
-            geracao: sessao.geracao,
-            sequencia
-          })
-        }
-      );
-      const dados = await resposta.json();
-      if (!resposta.ok || dados.sucesso !== true) {
-        throw new Error(dados.erro || "Comando não confirmado pela API.");
+    const parada = comando === "parar";
+    if (parada) await sessao.pronta;
+    const resposta = await fetch(
+      "http://127.0.0.1:5001" + endpoint,
+      {
+        method: "POST",
+        keepalive: parada,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          comando,
+          sessao: sessao.id,
+          geracao: sessao.geracao,
+          sequencia,
+          velocidade: intensidade
+        })
       }
-      return dados;
-    } catch (erro) {
-      erro.sequenciaControle = sequencia;
-      throw erro;
+    );
+    const dados = await resposta.json();
+    if (!resposta.ok || dados.sucesso !== true) {
+      throw new Error(dados.erro || "Comando não confirmado pela API.");
     }
+    return dados;
   }
 
   function mostrarFalhaControle(erro) {
@@ -244,37 +253,52 @@ document.addEventListener("DOMContentLoaded", () => {
       });
   }
 
-  function iniciarMovimentoRemoto(direcao, pointerId) {
+  function iniciarMovimentoRemoto(direcao, pointerId, intensidade) {
     const sessao = abrirSessaoControle();
     const remoto = {
       direcao,
+      intensidade,
+      intervalo: intensidade === undefined ? 400 : intervaloJoystick,
       pointerId,
       sessao,
       timer: null
     };
     movimentoRemoto = remoto;
 
-    const enviar = () => {
-      enviarComandoOrdenado(
-        "/api/controle/movimento",
-        direcao,
-        sessao
-      ).catch(erro => {
-        if (
-          movimentoRemoto !== remoto ||
-          erro.sequenciaControle !== sessao.sequencia
-        ) return;
+    sessao.pronta.then(enviarMovimentoAtual, erro => {
+      if (movimentoRemoto !== remoto) return;
+      movimentoRemoto = null;
+      pararTudo();
+      mostrarFalhaControle(erro);
+    });
+  }
 
-        clearInterval(remoto.timer);
-        movimentoRemoto = null;
-        definirMovimento("parar");
-        enviarParadaOrdenada(sessao);
+  async function enviarMovimentoAtual() {
+    const remoto = movimentoRemoto;
+    if (!remoto || remoto.sessao.geracao === null || movimentoEmAndamento) return;
+    clearTimeout(remoto.timer);
+    const espera = remoto.intervalo - (performance.now() - ultimoEnvioMovimento);
+    if (espera > 0) {
+      remoto.timer = setTimeout(enviarMovimentoAtual, Math.ceil(espera));
+      return;
+    }
+
+    movimentoEmAndamento = true;
+    ultimoEnvioMovimento = performance.now();
+    try {
+      // Ler a posição só no envio descarta todas as posições intermediárias.
+      await enviarComandoOrdenado(
+        "/api/controle/movimento", remoto.direcao, remoto.sessao, remoto.intensidade
+      );
+    } catch (erro) {
+      if (movimentoRemoto === remoto) {
+        pararTudo();
         mostrarFalhaControle(erro);
-      });
-    };
-
-    enviar();
-    remoto.timer = setInterval(enviar, 400);
+      }
+    } finally {
+      movimentoEmAndamento = false;
+      enviarMovimentoAtual();
+    }
   }
 
   async function solicitarParada() {
@@ -322,7 +346,7 @@ document.addEventListener("DOMContentLoaded", () => {
     velocidade = Number(velocidadeInput.value);
     velocidadeValor.textContent = velocidade + "%";
 
-    if (["frente", "tras", "esquerda", "direita"]
+    if (fonteAtiva !== "joystick" && ["frente", "tras", "esquerda", "direita"]
         .includes(movimento)) {
       compartilharVelocidade(velocidade);
     }
@@ -353,25 +377,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const zonaMorta = limite * 0.22;
 
-    if (Math.hypot(dx, dy) < zonaMorta) {
+    if (distancia <= zonaMorta) {
       if (fonteAtiva === "joystick") {
+        pararMovimentoRemoto();
         definirMovimento("parar");
       }
+      centralizarJoystick();
       return;
     }
 
-    const direcao =
-      Math.abs(dx) > Math.abs(dy)
-        ? dx > 0 ? "direita" : "esquerda"
-        : dy > 0 ? "tras" : "frente";
+    const setor = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+    const direcao = direcoesJoystick[(setor + 8) % 8];
+    const intensidade = Math.round(100 * Math.min(distancia / limite, 1));
 
     if (movimento !== direcao || fonteAtiva !== "joystick") {
-      definirMovimento(direcao, "joystick");
+      definirMovimento(direcao, "joystick", intensidade);
+    } else if (movimentoRemoto?.intensidade !== intensidade) {
+      compartilharVelocidade(intensidade);
+    }
+
+    if (movimentoRemoto) {
+      movimentoRemoto.direcao = direcao;
+      movimentoRemoto.intensidade = intensidade;
+    } else {
+      iniciarMovimentoRemoto(direcao, evento.pointerId, intensidade);
     }
   }
 
   joystick.addEventListener("pointerdown", evento => {
-    if (pointerAtivo !== null) return;
+    if (pointerAtivo !== null || movimentoRemoto) return;
 
     pointerAtivo = evento.pointerId;
     joystick.setPointerCapture(evento.pointerId);
@@ -382,13 +416,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function soltarJoystick(evento) {
     if (pointerAtivo !== evento.pointerId) return;
-
-    pointerAtivo = null;
-    centralizarJoystick();
-
-    if (fonteAtiva === "joystick") {
-      definirMovimento("parar");
-    }
+    pararTudo();
   }
 
   joystick.addEventListener("pointerup", soltarJoystick);
@@ -403,11 +431,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let idPointer = null;
 
     botao.addEventListener("pointerdown", evento => {
-      if (idPointer !== null) return;
-      if (
-        movimentoRemoto &&
-        movimentoRemoto.pointerId !== evento.pointerId
-      ) return;
+      if (idPointer !== null || pointerAtivo !== null || movimentoRemoto) return;
 
       idPointer = evento.pointerId;
       botao.setPointerCapture(evento.pointerId);
@@ -451,7 +475,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tecla = evento.key.toLowerCase();
     const direcao = teclas[tecla];
 
-    if (!direcao) return;
+    if (!direcao || pointerAtivo !== null) return;
 
     evento.preventDefault();
 

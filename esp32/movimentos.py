@@ -1,4 +1,14 @@
 class MovimentosBibo:
+    DIRECOES = {
+        "frente": (50, 50),
+        "tras": (-50, -50),
+        "esquerda": (-40, 40),
+        "direita": (40, -40),
+        "frente_esquerda": (25, 50),
+        "frente_direita": (50, 25),
+        "tras_esquerda": (-25, -50),
+        "tras_direita": (-50, -25)
+    }
 
     def __init__(self):
         self.roda_esquerda = 0
@@ -10,20 +20,18 @@ class MovimentosBibo:
         self.braco_esquerdo = 90
         self.braco_direito = 90
 
-    def mover_rodas(self, direcao):
-        movimentos = {
-            "frente": (50, 50),
-            "tras": (-50, -50),
-            "esquerda": (-40, 40),
-            "direita": (40, -40),
-            "parar": (0, 0)
-        }
-
-        if direcao not in movimentos:
+    def mover_rodas(self, direcao, velocidade=None):
+        if direcao == "parar":
+            esquerda, direita = 0, 0
+        elif direcao in self.DIRECOES:
+            esquerda, direita = self.DIRECOES[direcao]
+            if velocidade is not None:
+                escala = velocidade / max(abs(esquerda), abs(direita))
+                esquerda = round(esquerda * escala)
+                direita = round(direita * escala)
+        else:
             print("[ERRO] Movimento desconhecido")
             return
-
-        esquerda, direita = movimentos[direcao]
 
         # Valores apenas simulados, não são sinais elétricos.
         self.roda_esquerda = esquerda

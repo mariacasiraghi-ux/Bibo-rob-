@@ -7,7 +7,7 @@ from esp32.movimentos import MovimentosBibo
 
 class ESP32Virtual:
     WATCHDOG_TIMEOUT_SECONDS = 1.5
-    MOVIMENTOS_VALIDOS = {"frente", "tras", "esquerda", "direita"}
+    MOVIMENTOS_VALIDOS = frozenset(MovimentosBibo.DIRECOES)
 
     def __init__(self, timeout_watchdog=WATCHDOG_TIMEOUT_SECONDS):
         if not isinstance(timeout_watchdog, (int, float)) or not math.isfinite(timeout_watchdog) or timeout_watchdog <= 0:
@@ -82,7 +82,8 @@ class ESP32Virtual:
                     self._prazo_movimento = None
                     self._condition.notify_all()
                 elif acao in self.MOVIMENTOS_VALIDOS:
-                    self.movimentos.mover_rodas(acao)
+                    parametros = comando.get("parametros") or {}
+                    self.movimentos.mover_rodas(acao, parametros.get("velocidade"))
                     self._estado = "MOVIMENTANDO"
                     # Cada comando válido renova o prazo de segurança.
                     self._prazo_movimento = time.monotonic() + self.timeout_watchdog
