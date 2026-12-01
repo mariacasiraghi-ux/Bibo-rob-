@@ -16,6 +16,10 @@
   <link rel="stylesheet" href="../css/memoria.css">
 
   <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-estado.js" defer></script>
+  <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/bibou-memoria.js" defer></script>
+  <script src="../js/memoria-geral.js" defer></script>
   <script src="../js/memoria.js" defer></script>
 
 </head>
@@ -37,6 +41,7 @@
 
         <div class="menu-label menu-label-second">SISTEMA</div>
         <a class="menu-item ativo" href="memoria.html" aria-current="page"><span class="nav-icon">◇</span> Memória</a>
+        <a class="menu-item" href="pessoas.html"><span class="nav-icon">◉</span> Pessoas</a>
         <a class="menu-item" href="sensores.html"><span class="nav-icon">⌁</span> Sensores</a>
         <a class="menu-item" href="sensores.html#energia"><span class="nav-icon">ϟ</span> Energia</a>
         <a class="menu-item" href="configuracoes.html"><span class="nav-icon">⚙</span> Configurações</a>
@@ -84,6 +89,44 @@
           <span class="memory-tag">Memória local</span>
         </div>
 
+        <section class="memory-panel" aria-labelledby="tituloAprendizado">
+          <h2 id="tituloAprendizado">Aprendizado pelas conversas</h2>
+          <p>Autorize por perfil. O BIBOU pode guardar preferências e acontecimentos comuns. Você pode desligar o aprendizado a qualquer momento.</p>
+          <div class="memory-field"><label for="perfilAprendizado">Perfil</label><select id="perfilAprendizado"></select></div>
+          <label><input type="checkbox" id="autorizarAprendizado" disabled> Aprender automaticamente neste perfil</label>
+          <div class="pessoas-lista" id="memoriasAprendidas"></div>
+          <a id="editarAprendidas" href="pessoas.html" class="text-link">Editar perfil e memórias ↗</a>
+          <p id="avisoAprendizado" role="status"></p>
+        </section>
+        <section class="memory-panel" aria-labelledby="tituloAnaliseAnterior">
+          <h2 id="tituloAnaliseAnterior">Revisar sugestões do histórico sem perfil</h2>
+          <p>A análise local gera sugestões. Escolha quais aprovar e para qual perfil. Sugestões sobre o BIBOU pedem confirmação separada.</p>
+          <button class="memory-primary-button" type="button" id="analisarHistoricoMemoria">Analisar histórico antigo</button>
+          <div id="sugestoesMemoria" class="pessoas-lista memoria-fontes"></div>
+          <button class="memory-primary-button" type="button" id="aprovarSugestoesMemoria" hidden>Aprovar seleção para o perfil acima</button>
+          <p id="avisoSugestoesMemoria" role="status"></p>
+        </section>
+        <section class="memory-panel" aria-labelledby="tituloMemoriaGeral">
+          <h2 id="tituloMemoriaGeral">Memória geral do BIBOU</h2>
+          <p>Todos os perfis podem usar estas informações. Memórias gerais e do perfil ativo podem seguir como contexto para o Gemini.</p>
+          <div class="pessoas-lista" id="itensMemoriaGeral"></div>
+          <form id="formMemoriaGeral" class="memory-form">
+            <div class="memory-field"><label for="textoMemoriaGeral">Informação geral</label><textarea id="textoMemoriaGeral" maxlength="4000" required></textarea></div>
+            <button class="memory-primary-button" type="submit" id="salvarMemoriaGeral">Adicionar à memória geral</button>
+            <button class="memory-primary-button" type="button" id="cancelarMemoriaGeral" hidden>Cancelar edição</button>
+          </form>
+          <p id="avisoMemoriaGeral" role="status"></p>
+        </section>
+        <section class="memory-panel" aria-labelledby="tituloImportarMemoria">
+          <h2 id="tituloImportarMemoria">Importar do histórico sem perfil</h2>
+          <p>Selecione as mensagens ou memórias anteriores que quer copiar. A memória geral é visível a todos os perfis deste navegador.</p>
+          <form id="formImportarMemoria" class="memory-form">
+            <div id="origensImportarMemoria" class="pessoas-lista memoria-fontes"></div>
+            <div class="memory-field"><label for="destinoImportarMemoria">Destino</label><select id="destinoImportarMemoria" required></select></div>
+            <button class="memory-primary-button" type="submit">Importar seleção</button>
+          </form>
+          <p id="avisoImportarMemoria" role="status"></p>
+        </section>
         <div class="memory-layout">
           <div class="memory-column">
             <section class="memory-panel">
@@ -121,7 +164,7 @@
                 </button>
               </div>
               <p class="memory-help">
-                A personalidade escolhida também influencia as respostas demonstrativas da tela Conversar.
+                A personalidade personaliza a saudação. O estilo de conversa orienta as respostas do Gemini.
               </p>
             </section>
 

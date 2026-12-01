@@ -16,7 +16,7 @@ class ControladorBibo:
     def __init__(self):
         self.esp32 = ESP32Virtual()
         self.comunicacao = ComunicacaoESP32()
-        self.seguranca = SegurancaMovimentos()
+        self.seguranca = SegurancaMovimentos(self.esp32.sensores)
 
     @property
     def estado(self):
@@ -47,10 +47,10 @@ class ControladorBibo:
         if not isinstance(comando, dict):
             return {"sucesso": False, "mensagem": "Comando invalido"}
 
-        if comando.get("acao") == "parar" and self.comunicacao.modo != "virtual":
+        if self.comunicacao.modo != "virtual":
             return {
                 "sucesso": False,
-                "mensagem": "A parada pela API esta limitada ao ESP32 virtual"
+                "mensagem": "O controle esta limitado ao ESP32 virtual"
             }
 
         verificacao = self.seguranca.verificar(comando)
@@ -83,6 +83,11 @@ class ControladorBibo:
             return {"sucesso": False, "mensagem": confirmacao.get("mensagem")}
 
         resposta = self.esp32.receber(mensagem)
+        if resposta["status"] != "simulado":
+            return {
+                "sucesso": False,
+                "mensagem": resposta.get("mensagem", "Comando recusado pelo simulador")
+            }
         estado_atual = self.esp32.consultar_estado()
 
         print("\n[CÉREBRO] Resposta do ESP32:")
@@ -98,7 +103,7 @@ class ControladorBibo:
 
         if comando.get("acao") == "parar":
             confirmado = (
-                resposta.get("estado") == "DISPONIVEL"
+                estado_atual["gesto"] is None
                 and estado_atual["roda_esquerda"] == 0
                 and estado_atual["roda_direita"] == 0
             )

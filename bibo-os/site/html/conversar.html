@@ -3,7 +3,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#15121d">
   <title>Conversar | BIBOU OS</title>
 
@@ -16,6 +16,12 @@
   <link rel="stylesheet" href="../css/conversar.css">
 
   <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-estado.js" defer></script>
+  <script src="../js/bibou-voz.js" defer></script>
+  <script src="../js/bibou-expressoes.js" defer></script>
+  <script src="../js/bibou-emojis.js" defer></script>
+  <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/bibou-memoria.js" defer></script>
   <script src="../js/conversar.js" defer></script>
   <script src="../js/conversar-preferencias.js" defer></script>
   
@@ -52,6 +58,7 @@
         <a class="menu-item" href="memoria.html">
           <span class="nav-icon">◇</span> Memória
         </a>
+        <a class="menu-item" href="pessoas.html"><span class="nav-icon">◉</span> Pessoas</a>
         <a class="menu-item" href="sensores.html">
           <span class="nav-icon">⌁</span> Sensores
         </a>
@@ -136,9 +143,12 @@
                 </div>
               </div>
 
-              <span class="conversation-mode">
-                <span></span> Simulação
-              </span>
+              <div class="chat-pessoa">
+                <label for="pessoaAtiva">Pessoa no chat</label>
+                <select id="pessoaAtiva"></select>
+              </div>
+              <button type="button" id="abrirPainelConversa" class="conversation-reset"
+                      aria-expanded="false" aria-controls="painelConversa">BIBOU e voz</button>
             </div>
 
             <div class="conversation-messages"
@@ -177,6 +187,14 @@
                   required
                 ></textarea>
 
+                <div class="bibou-emoji-controle" id="controleEmojis">
+                  <button type="button" class="send-button" id="abrirEmojis"
+                          aria-label="Emojis do BIBOU" aria-expanded="false" aria-controls="seletorEmojis"></button>
+                  <div id="seletorEmojis" class="bibou-emoji-seletor" role="group"
+                       aria-label="Escolher emoji do BIBOU" hidden></div>
+                </div>
+                <button type="button" class="send-button" id="microfoneBibou"
+                        aria-label="Microfone" aria-pressed="false">🎙</button>
                 <button type="submit"
                         class="send-button"
                         id="enviarMensagem"
@@ -184,15 +202,20 @@
                   ↑
                 </button>
               </form>
+              <div id="previaEmojis" class="bibou-emoji-previa" aria-label="Prévia da mensagem" hidden></div>
+              <button type="button" class="conversation-reset" id="revisarMemoriaGeral" hidden>Revisar sugestão de memória geral</button>
 
               <p class="composer-note">
                 Enter para enviar · Shift + Enter para nova linha
               </p>
+              <p class="composer-note" id="avisoMicrofone" role="status"></p>
             </div>
           </section>
 
           <!-- PAINEL DE INFORMAÇÕES -->
-          <aside class="conversation-aside">
+          <div class="conversation-backdrop" id="fundoPainelConversa" hidden></div>
+          <aside class="conversation-aside" id="painelConversa" aria-label="Expressões e voz do BIBOU">
+            <button type="button" class="conversation-reset" id="fecharPainelConversa">Fechar painel</button>
 
             <section class="card companion-card">
               <div class="companion-illustration">
@@ -228,6 +251,46 @@
                  class="companion-edit">
                 Personalizar BIBOU ↗
               </a>
+            </section>
+
+            <section class="card voz-config" aria-labelledby="tituloVoz">
+              <h3 id="tituloVoz">Configurações de Voz</h3>
+              <details>
+                <summary>Microfone</summary>
+                <div class="voz-opcoes">
+                <p>Permissão <strong id="permissaoVoz" role="status">Verificando…</strong></p>
+                <p id="diagnosticoVoz"></p>
+                <p id="ajudaVoz" hidden>Na barra de endereço, abra as permissões do site e verifique o microfone. No Windows, confira Configurações → Privacidade e segurança → Microfone. Se a opção for gerenciada, fale com o administrador.</p>
+                <button id="solicitarVoz" type="button">Solicitar permissão</button>
+                <label for="entradaVoz">Dispositivo de entrada</label>
+                <select id="entradaVoz"></select>
+                <p id="infoEntradaVoz">A seleção é usada no teste e no reconhecimento quando o navegador aceita uma faixa de áudio.</p>
+                <button id="testarVoz" type="button">Testar microfone</button>
+                <meter id="nivelVoz" min="0" max="1" value="0" aria-label="Nível de captação de áudio"></meter>
+                <p>Reconhecimento em português brasileiro.</p>
+                </div>
+              </details>
+              <details>
+                <summary>Voz do BIBOU</summary>
+                <div class="voz-opcoes">
+                <label for="vozBibou">Voz disponível</label>
+                <select id="vozBibou"></select>
+                <label>Volume <input id="volumeVoz" type="range" min="0" max="1" step="0.05"></label>
+                <label>Velocidade <input id="velocidadeVoz" type="range" min="0.5" max="2" step="0.05"></label>
+                <label>Tonalidade <input id="tonalidadeVoz" type="range" min="0.5" max="2" step="0.01"></label>
+                <button id="demonstrarVoz" type="button">Ouvir demonstração</button>
+                <label><input type="checkbox" id="respostasFaladas"> Ler respostas automaticamente</label>
+                </div>
+              </details>
+              <details>
+                <summary>Ativação</summary>
+                <div class="voz-opcoes">
+                <label><input type="checkbox" id="habilitarEscuta"> Habilitar escuta</label>
+                <label><input type="checkbox" id="palavraVoz"> Ativar pela palavra BIBOU</label>
+                <p>Abra o microfone no chat para iniciar a escuta. Com a palavra de ativação ligada, diga “BIBOU” antes da mensagem.</p>
+                <strong id="estadoEscuta" role="status">Microfone desligado</strong>
+                </div>
+              </details>
             </section>
 
             <section class="card conversation-tip">

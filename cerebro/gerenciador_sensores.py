@@ -11,8 +11,8 @@ from monitor_bateria import MonitorBateria
 
 
 class GerenciadorSensores:
-    def __init__(self):
-        self.sensores = SensoresVirtuais()
+    def __init__(self, sensores=None):
+        self.sensores = sensores if sensores is not None else SensoresVirtuais()
         self.analisador = AnaliseSensores()
         self.monitor_bateria = MonitorBateria()
 

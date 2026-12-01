@@ -27,6 +27,12 @@
 
 .conversar-premium .sidebar {
   background: #1b1723;
+  width: min(245px, 100%);
+  min-width: 0;
+  max-height: 100dvh;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #51465e transparent;
 }
 
 .conversar-premium .menu-item.ativo {
@@ -36,18 +42,42 @@
 
 .conversar-premium .topbar {
   background: #15121d;
+  min-height: 0;
+  padding-block: 10px;
+}
+
+.conversar-premium .conteudo {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+  min-height: 0;
+  overflow: clip;
+}
+
+.conversar-premium .rodape {
+  padding: 7px clamp(12px, 2.4vw, 32px);
+  gap: 6px 14px;
+  flex-wrap: wrap;
 }
 
 .conversar-main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   width: 100%;
-  max-width: 1500px;
+  min-width: 0;
+  min-height: 0;
   margin: 0 auto;
-  padding: 35px 38px 42px;
+  padding: 12px clamp(12px, 2.4vw, 32px) 10px;
 }
 
 .conversar-premium .page-heading {
   align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
 }
+
+.conversar-premium .page-heading h1 { margin-block: 2px; }
+.conversar-premium .page-heading p { margin-block: 0; }
 
 .conversation-reset {
   padding: 11px 15px;
@@ -65,9 +95,11 @@
 
 .conversation-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
-  align-items: start;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(235px, 24vw, 310px));
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  gap: clamp(10px, 1.65vw, 22px);
 }
 
 /* PAINEL DE CONVERSA */
@@ -76,8 +108,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: min(760px, calc(100dvh - 220px));
-  min-height: 470px;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid #ffffff12;
   border-radius: 18px;
@@ -89,7 +120,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 15px;
-  padding: 18px 23px;
+  padding: 10px 16px;
   border-bottom: 1px solid #ffffff12;
 }
 
@@ -141,33 +172,18 @@
   border-radius: 50%;
 }
 
-.conversation-mode {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 11px;
-  border-radius: 20px;
-  background: #aa8bdc12;
-  color: #cbb5e7;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.conversation-mode span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #aa8bdc;
-}
+#abrirPainelConversa, #fecharPainelConversa { display: none; }
 
 /* MENSAGENS */
 
 .conversation-messages {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
   gap: 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 26px;
   scrollbar-width: thin;
   scrollbar-color: #51465e transparent;
@@ -300,6 +316,8 @@
 /* CAMPO DE MENSAGEM */
 
 .conversation-composer {
+  flex: 0 0 auto;
+  min-width: 0;
   padding: 14px 20px 17px;
   border-top: 1px solid #ffffff12;
   background: #201c29;
@@ -343,7 +361,7 @@
   flex: 1;
   min-width: 0;
   min-height: 27px;
-  max-height: 130px;
+  max-height: min(110px, 15dvh);
   padding: 8px 10px;
   resize: none;
   border: 0;
@@ -376,6 +394,80 @@
   background: #d0b7ee;
 }
 
+.bibou-emoji-controle {
+  position: relative;
+}
+
+.bibou-emoji {
+  display: inline-block;
+  width: 1.8em;
+  height: 1.35em;
+  vertical-align: -.28em;
+  fill: currentColor;
+  color: #e0bdff;
+}
+
+#abrirEmojis .bibou-emoji {
+  width: 1.15em;
+  height: .9em;
+  color: #21192e;
+}
+
+.bibou-emoji-seletor {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: calc(100% + .5rem);
+  display: grid;
+  grid-template-columns: repeat(4, 2.6rem);
+  gap: .35rem;
+  padding: .5rem;
+  background: #252033;
+  border: 1px solid #75628b;
+  border-radius: .9rem;
+  box-shadow: 0 8px 24px #0006;
+}
+
+.bibou-emoji-seletor[hidden], .bibou-emoji-previa[hidden] { display: none; }
+
+.bibou-emoji-seletor button {
+  min-height: 2.4rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  background: #ffffff0a;
+  cursor: pointer;
+}
+
+.bibou-emoji-seletor button:hover, .bibou-emoji-seletor button:focus-visible {
+  border-color: #c8a3f0;
+}
+
+.bibou-emoji-previa {
+  max-height: min(4.8rem, 12dvh);
+  overflow: auto;
+  padding: .35rem .6rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-bubble .bibou-emoji-rindo, .message-bubble .bibou-emoji-feliz {
+    animation: bibou-emoji-alegria .42s ease-in-out 2;
+  }
+
+  .message-bubble .bibou-emoji-sonolento {
+    animation: bibou-emoji-piscada 1s ease-in-out 2;
+  }
+}
+
+@keyframes bibou-emoji-alegria {
+  50% { transform: translateY(-.2em) rotate(-6deg); }
+}
+
+@keyframes bibou-emoji-piscada {
+  55% { transform: scaleY(.35); }
+}
+
 .send-button:disabled {
   opacity: .5;
   cursor: not-allowed;
@@ -388,17 +480,68 @@
   text-align: center;
 }
 
+.composer-note:empty { display: none; }
+
 /* PAINEL LATERAL */
 
 .conversation-aside {
   display: flex;
   flex-direction: column;
-  gap: 17px;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: #51465e transparent;
 }
+
+.conversation-aside > * { flex: 0 0 auto; min-width: 0; }
+
+.conversar-premium .voz-config {
+  padding: 16px;
+  min-width: 0;
+}
+
+.voz-config h3 { margin: 0 0 .5rem; }
+.voz-config details {
+  min-width: 0;
+  margin: 0 0 .4rem;
+  border: 1px solid #ffffff20;
+  border-radius: .7rem;
+}
+.voz-config details:last-child { margin-bottom: 0; }
+.voz-config summary { padding: .55rem .65rem; color: #e0bdff; cursor: pointer; }
+.voz-opcoes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .45rem;
+  padding: 0 .65rem .65rem;
+}
+.voz-opcoes > * { min-width: 0; overflow-wrap: anywhere; }
+.voz-config p, .voz-config label { margin: 0; font-size: .8rem; }
+.voz-config select, .voz-config button {
+  width: 100%;
+  max-width: 100%;
+  padding: .45rem;
+  color: #f5f1fa;
+  background: #2a2534;
+  border: 1px solid #ffffff3a;
+  border-radius: .45rem;
+}
+.voz-config button:disabled, .voz-config select:disabled { opacity: .55; }
+.voz-config meter, .voz-config input[type="range"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.voz-config input { accent-color: #b99be2; }
+.voz-config #estadoEscuta[data-ativo="true"] { color: #b9eacb; }
 
 .conversar-premium .companion-card,
 .conversar-premium .conversation-tip {
-  padding: 23px;
+  padding: 14px;
   background: #24202e;
   border: 1px solid #ffffff12;
   border-radius: 17px;
@@ -407,7 +550,7 @@
 
 .companion-illustration {
   position: relative;
-  height: 145px;
+  height: 128px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -487,7 +630,7 @@
 
 .companion-divider {
   height: 1px;
-  margin: 22px 0 7px;
+  margin: 10px 0 4px;
   background: #ffffff12;
 }
 
@@ -495,7 +638,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 0;
+  padding: 8px 0;
   border-bottom: 1px solid #ffffff0c;
   font-size: 11px;
 }
@@ -511,7 +654,7 @@
 
 .companion-edit {
   display: block;
-  margin-top: 19px;
+  margin-top: 10px;
   color: #bba3dd;
   font-size: 12px;
   font-weight: 700;
@@ -557,44 +700,60 @@
 
 /* RESPONSIVIDADE */
 
-@media (max-width: 1200px) {
+@media (max-width: 900px) {
   .conversation-layout {
-    grid-template-columns: minmax(0, 1fr) 250px;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .conversar-main {
-    padding: 28px 24px;
-  }
-}
+  #abrirPainelConversa, #fecharPainelConversa { display: block; }
 
-@media (max-width: 1050px) {
-  .conversation-layout {
-    grid-template-columns: 1fr;
+  .conversation-backdrop {
+    position: fixed;
+    z-index: 89;
+    inset: 0;
+    background: #100d17a8;
   }
-
   .conversation-aside {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    position: fixed;
+    z-index: 90;
+    inset: 0 0 0 auto;
+    width: min(340px, 100%);
+    max-height: 100dvh;
+    padding: 12px;
+    visibility: hidden;
+    background: var(--fundo);
+    border-left: 1px solid var(--borda);
   }
 
-  .conversation-panel {
-    height: 650px;
+  .conversation-aside.painel-aberto { visibility: visible; }
+  .conversar-premium:has(.painel-aberto) .sidebar { visibility: hidden; }
+  #fecharPainelConversa {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: #2a2534;
   }
 }
 
 @media (max-width: 650px) {
   .conversar-main {
-    padding: 22px 15px;
+    padding: 8px 9px;
   }
 
-  .conversation-panel {
-    height: calc(100dvh - 215px);
-    min-height: 450px;
-  }
+  .conversar-premium .page-heading .eyebrow,
+  .conversar-premium .page-heading p { display: none; }
 
   .conversation-header {
-    padding: 15px;
+    flex-wrap: wrap;
+    padding: 8px;
+    gap: 6px 8px;
   }
+
+  .conversation-header .chat-pessoa { order: 3; flex-basis: 100%; }
+  #abrirPainelConversa { margin-left: auto; }
+  .conversation-identity { gap: 6px; }
+  .conversar-premium .topbar { gap: 6px; padding-inline: 10px; }
+  .conversar-premium .topbar-left, .conversar-premium .topbar-right { gap: 7px; min-width: 0; }
 
   .conversation-messages {
     padding: 17px 12px;
@@ -605,12 +764,14 @@
   }
 
   .conversation-composer {
-    padding: 12px;
+    padding: 8px;
   }
 
-  .conversation-aside {
-    grid-template-columns: 1fr;
-  }
+  .suggestions { gap: 4px; margin-bottom: 7px; }
+  .suggestions button { padding: 5px 7px; }
+  .composer-form { gap: 5px; padding: 5px; }
+  .composer-form textarea { padding-inline: 5px; }
+  .conversar-premium .rodape { font-size: 10px; padding-block: 4px; }
 
   .conversation-reset {
     padding: 9px;
@@ -628,3 +789,22 @@
     animation: none;
   }
 }
+.chat-pessoa {
+  display: flex;
+  flex: 0 1 17rem;
+  flex-direction: column;
+  min-width: 0;
+  gap: .2rem;
+  font-size: .8rem;
+}
+.chat-pessoa select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: .35rem;
+  border: 1px solid #ffffff35;
+  border-radius: .45rem;
+  color: #f5f1fa;
+  background: #2a2534;
+}
+#revisarMemoriaGeral { margin-top: .4rem; padding: .3rem .55rem; }

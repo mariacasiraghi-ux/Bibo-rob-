@@ -29,6 +29,8 @@ class ComunicacaoESP32:
             }
 
         if self.modo == "virtual":
+            if not self.conectado:
+                return {"sucesso": False, "mensagem": "ESP32 virtual desconectado"}
             print("[ESP32 VIRTUAL] Mensagem preparada:")
             print(ProtocoloESP32.converter_json(mensagem))
 

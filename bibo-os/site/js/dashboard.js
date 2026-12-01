@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
       buscando: "Buscando...",
       encontrado: "Dispositivo encontrado",
       conectando: "Conectando...",
-      conectado: "Conectado (demo)"
+      conectado: "ESP32 virtual conectado"
     };
 
     const textosRecarga = {

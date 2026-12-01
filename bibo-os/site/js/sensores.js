@@ -22,9 +22,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  let timerLeituras = null;
-  let timerChegada = null;
-  let timerCarga = null;
+  let enviando = false;
+  let bateriaBaixa = false;
+  let obstaculoProximo = false;
   let timerToast = null;
 
   const sidebar = $("sidebar");
@@ -41,21 +41,29 @@ document.addEventListener("DOMContentLoaded", () => {
   const limitar = (valor, minimo, maximo) =>
     Math.min(maximo, Math.max(minimo, valor));
 
-  // ESTADO COMPARTILHADO
-
-  function sincronizarEstado() {
-    if (typeof window.BibouEstado?.atualizar !== "function") {
-      return;
-    }
-
+  async function enviarAjuste(recurso, dados) {
+    if (enviando) return;
+    enviando = true;
     try {
-      window.BibouEstado.atualizar({
-        bateria: Math.round(estado.bateria),
-        velocidade: estado.velocidade,
-        recarga: estado.recarga
+      const resposta = await fetch(window.BibouEstado.url(recurso), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dados),
+        signal: AbortSignal.timeout(2500)
       });
+      const leitura = await resposta.json();
+      if (!resposta.ok) throw new Error(leitura.erro);
+      window.BibouEstado.aplicarLeitura(leitura);
+      if (dados.distancias) {
+        registrar("Sensores virtuais atualizados", "↻");
+        notificar("Novas leituras virtuais.");
+      }
     } catch (erro) {
-      console.warn("Falha na sincronização de estado:", erro);
+      notificar(erro.message || "Não foi possível consultar o simulador.");
+      await window.BibouEstado.consultar();
+    } finally {
+      enviando = false;
+      atualizarLeituras(true);
     }
   }
 
@@ -81,6 +89,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   overlay?.addEventListener("click", fecharMenu);
+  sidebar?.querySelector('a[href="#energia"]')?.addEventListener("click", fecharMenu);
 
   document.addEventListener("keydown", evento => {
     if (evento.key === "Escape") fecharMenu();
@@ -209,28 +218,9 @@ document.addEventListener("DOMContentLoaded", () => {
           .replace(".", ",") + " W";
   }
 
-  ajusteBateria.addEventListener("input", () => {
-    estado.bateria = limitar(
-      Number(ajusteBateria.value), 0, 100
-    );
-
-    atualizarBateria();
-    sincronizarEstado();
-
-    if (
-      estado.bateria >= 100 &&
-      estado.recarga === "carregando"
-    ) {
-      concluirRecarga();
-    }
-  });
-
-  ajusteBateria.addEventListener("change", () => {
-    registrar(
-      `Bateria ajustada para ${estado.bateria}%`,
-      "ϟ"
-    );
-  });
+  ajusteBateria.addEventListener("change", () =>
+    enviarAjuste("sensores", { bateria: Number(ajusteBateria.value) })
+  );
 
   // DISTÂNCIAS E RADAR
 
@@ -282,27 +272,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function gerarDistancias() {
-    const anterior = Math.min(
-      ...Object.values(estado.distancias)
-    );
-
-    Object.keys(estado.distancias).forEach(direcao => {
-      estado.distancias[direcao] =
-        Math.floor(15 + Math.random() * 186);
-    });
-
-    atualizarDistancias();
-
-    const atual = Math.min(
-      ...Object.values(estado.distancias)
-    );
-
-    if (atual < 30 && anterior >= 30) {
-      registrar("Obstáculo virtual detectado", "!");
-    }
-  }
-
   // INCLINAÇÃO
 
   function atualizarInclinacao() {
@@ -315,30 +284,18 @@ document.addEventListener("DOMContentLoaded", () => {
       `rotate(${angulo}deg)`;
   }
 
-  ajusteInclinacao.addEventListener("input", () => {
-    estado.inclinacao = limitar(
-      Number(ajusteInclinacao.value), -30, 30
-    );
-
-    atualizarInclinacao();
-  });
-
-  ajusteInclinacao.addEventListener("change", () => {
-    registrar(
-      `Inclinação virtual: ${estado.inclinacao}°`,
-      "◇"
-    );
-  });
+  ajusteInclinacao.addEventListener("change", () =>
+    enviarAjuste("sensores", { inclinacao: Number(ajusteInclinacao.value) })
+  );
 
   // MOTORES
 
   function atualizarMotores() {
     const velocidade = estado.velocidade;
-    const rpm = Math.round(velocidade * 1.8);
 
     $("motorPercentual").textContent = `${velocidade}%`;
-    $("rpmEsquerda").textContent = `${rpm} RPM`;
-    $("rpmDireita").textContent = `${rpm} RPM`;
+    $("rpmEsquerda").textContent = `${Math.round(Math.abs(estado.rodas?.esquerda || 0) * 1.8)} RPM`;
+    $("rpmDireita").textContent = `${Math.round(Math.abs(estado.rodas?.direita || 0) * 1.8)} RPM`;
 
     $("motorEstado").textContent =
       velocidade === 0
@@ -355,29 +312,9 @@ document.addEventListener("DOMContentLoaded", () => {
     atualizarBateria();
   }
 
-  ajusteMotores.addEventListener("input", () => {
-    if (estado.recarga !== "fora") {
-      ajusteMotores.value = 0;
-      notificar(
-        "Saia da base antes de simular os motores."
-      );
-      return;
-    }
-
-    estado.velocidade = limitar(
-      Number(ajusteMotores.value), 0, 100
-    );
-
-    atualizarMotores();
-    sincronizarEstado();
-  });
-
-  ajusteMotores.addEventListener("change", () => {
-    registrar(
-      `Motores ajustados para ${estado.velocidade}%`,
-      "⚙"
-    );
-  });
+  ajusteMotores.addEventListener("change", () =>
+    enviarAjuste("sensores", { motor: Number(ajusteMotores.value) })
+  );
 
   // RECARGA
 
@@ -397,142 +334,62 @@ document.addEventListener("DOMContentLoaded", () => {
       estado.recarga !== "fora";
   }
 
-  function concluirRecarga() {
-    clearInterval(timerCarga);
-    timerCarga = null;
-
-    estado.bateria = 100;
-    estado.recarga = "completa";
-
-    atualizarEstadoRecarga(
-      "Carga completa!",
-      "BIBOU está com 100% de bateria virtual."
-    );
-
-    atualizarBateria();
-    atualizarBotoesRecarga();
-    sincronizarEstado();
-
-    registrar("Recarga demonstrativa concluída", "✓");
+  for (const [id, comando] of [["iniciarRecarga", "retornar_base"], ["sairBase", "sair_base"]]) {
+    $(id).addEventListener("click", () => enviarAjuste("energia", { comando }));
   }
 
-  function iniciarCarregamento() {
-    if (estado.recarga !== "procurando") return;
-
-    estado.recarga = "carregando";
-
-    atualizarEstadoRecarga(
-      "Carregando...",
-      "BIBOU chegou à base e iniciou a recarga virtual."
-    );
-
-    atualizarBateria();
-    atualizarBotoesRecarga();
-    sincronizarEstado();
-
-    registrar("Recarga virtual iniciada", "ϟ");
-
-    if (estado.bateria >= 100) {
-      concluirRecarga();
+  function atualizarLeituras(forcar = false) {
+    const dados = window.BibouEstado.ultimaLeitura();
+    if (!dados) {
+      $("estadoSimulacao").textContent = "Simulador desconectado";
+      for (const controle of [ajusteBateria, ajusteMotores, ajusteInclinacao,
+        $("iniciarRecarga"), $("sairBase"), $("novasLeituras")]) controle.disabled = true;
       return;
     }
+    if ((!estado.simulacaoAtiva || enviando || document.activeElement?.matches("input[type=range]:active"))
+        && forcar !== true) return;
 
-    clearInterval(timerCarga);
-
-    // Carregamento acelerado para demonstração.
-    timerCarga = setInterval(() => {
-      if (estado.recarga !== "carregando") return;
-
-      estado.bateria = Math.min(
-        100, estado.bateria + 1
-      );
-
-      atualizarBateria();
-      sincronizarEstado();
-
-      if (estado.bateria >= 100) {
-        concluirRecarga();
-      }
-    }, 700);
-  }
-
-  $("iniciarRecarga").addEventListener("click", () => {
-    if (estado.recarga !== "fora") return;
-
-    estado.recarga = "procurando";
-    estado.velocidade = 0;
-
-    atualizarMotores();
-    atualizarBotoesRecarga();
-
-    atualizarEstadoRecarga(
-      "Procurando a base...",
-      "BIBOU está se aproximando da base virtual."
-    );
-
-    bibouRecarga.classList.add("na-base");
-    sincronizarEstado();
-
-    registrar("Busca da base iniciada", "⌕");
-
-    clearTimeout(timerChegada);
-    timerChegada = setTimeout(() => {
-      timerChegada = null;
-      iniciarCarregamento();
-    }, 3000);
-  });
-
-  $("sairBase").addEventListener("click", () => {
-    clearTimeout(timerChegada);
-    clearInterval(timerCarga);
-
-    timerChegada = null;
-    timerCarga = null;
-
-    estado.recarga = "fora";
-
-    bibouRecarga.classList.remove("na-base");
-
-    atualizarEstadoRecarga(
-      "Fora da base",
-      "BIBOU está aguardando um comando."
-    );
-
-    atualizarBateria();
-    atualizarBotoesRecarga();
-    sincronizarEstado();
-
-    registrar("BIBOU saiu da base virtual", "↩");
-  });
-
-  // LEITURAS AUTOMÁTICAS
-
-  function executarLeituras() {
-    gerarDistancias();
-    atualizarBateria();
+    const anterior = estado.recarga;
+    const { bateria, distancias, movimento } = dados.leituras;
+    Object.assign(estado, {
+      bateria: bateria.nivel, distancias, recarga: dados.recarga,
+      inclinacao: movimento.inclinacao, velocidade: movimento.velocidade,
+      rodas: { esquerda: dados.roda_esquerda, direita: dados.roda_direita }
+    });
+    const etapas = {
+      fora: ["Fora da base", "BIBOU está aguardando um comando."],
+      procurando: ["Procurando a base…", "BIBOU está se aproximando da base virtual."],
+      carregando: ["Carregando…", "A bateria virtual está sendo recarregada."],
+      completa: ["Carga completa!", "BIBOU está com 100% de bateria virtual."]
+    };
+    atualizarEstadoRecarga(...etapas[estado.recarga]);
+    bibouRecarga.classList.toggle("na-base", estado.recarga !== "fora");
+    ajusteInclinacao.value = estado.inclinacao;
+    ajusteBateria.disabled = estado.recarga !== "fora";
+    ajusteInclinacao.disabled = false;
+    $("novasLeituras").disabled = false;
+    $("estadoSimulacao").textContent = estado.simulacaoAtiva ? "Simulação ativa" : "Leituras pausadas";
+    atualizarDistancias();
     atualizarInclinacao();
     atualizarMotores();
+    atualizarBotoesRecarga();
+    if (anterior !== estado.recarga) registrar(etapas[estado.recarga][0], "ϟ");
+    const baixa = ["BAIXO", "CRITICO"].includes(dados.energia.estado);
+    if (baixa && !bateriaBaixa) registrar("Bateria virtual baixa", "!");
+    bateriaBaixa = baixa;
+    const proximo = Math.min(...Object.values(distancias)) < 30;
+    if (proximo && !obstaculoProximo) registrar("Obstáculo virtual detectado", "!");
+    obstaculoProximo = proximo;
   }
 
-  function iniciarLeituras() {
-    clearInterval(timerLeituras);
-
-    timerLeituras = setInterval(() => {
-      if (!estado.simulacaoAtiva || document.hidden) {
-        return;
-      }
-
-      executarLeituras();
-    }, 3000);
-  }
+  window.addEventListener("bibou:estado", atualizarLeituras);
 
   $("alternarSimulacao").addEventListener("click", () => {
     estado.simulacaoAtiva = !estado.simulacaoAtiva;
 
     const ativa = estado.simulacaoAtiva;
+    atualizarLeituras(true);
 
-    $("estadoSimulacao").textContent =
-      ativa ? "Simulação ativa" : "Leituras pausadas";
 
     $("alternarSimulacao").textContent =
       ativa ? "Pausar leituras" : "Retomar leituras";
@@ -552,29 +409,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("novasLeituras").addEventListener("click", () => {
-    executarLeituras();
-    registrar("Sensores virtuais atualizados", "↻");
-    notificar("Novas leituras demonstrativas!");
+    const distancias = Object.fromEntries(direcoes.map(([direcao]) =>
+      [direcao, Math.floor(15 + Math.random() * 186)]
+    ));
+    enviarAjuste("sensores", { distancias });
   });
 
-  // LIMPEZA DOS TEMPORIZADORES
-
-  window.addEventListener("pagehide", () => {
-    clearInterval(timerLeituras);
-    clearInterval(timerCarga);
-    clearTimeout(timerChegada);
-    clearTimeout(timerToast);
-  });
-
-  // INICIALIZAÇÃO
-
-  atualizarBateria();
-  atualizarDistancias();
-  atualizarInclinacao();
-  atualizarMotores();
-  atualizarBotoesRecarga();
-  sincronizarEstado();
-  iniciarLeituras();
+  window.addEventListener("pagehide", () => clearTimeout(timerToast));
+  atualizarLeituras(true);
 
   console.log(
     "BIBOU OS — Sensores Premium carregados!"

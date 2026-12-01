@@ -1,4 +1,5 @@
 from flask import Flask, jsonify, request
+from flask_cors import CORS
 from threading import Lock
 
 app = Flask(__name__)
@@ -7,13 +8,15 @@ ORIGENS_PERMITIDAS = {
     "http://localhost:5500", "http://localhost:5501"
 }
 
-@app.after_request
-def permitir_rosto_local(resposta):
-    origem = request.headers.get("Origin")
-    if origem in ORIGENS_PERMITIDAS:
-        resposta.headers["Access-Control-Allow-Origin"] = origem
-        resposta.headers["Vary"] = "Origin"
-    return resposta
+CORS(
+    app,
+    resources={r"^/estado$": {
+        "origins": ORIGENS_PERMITIDAS,
+        "methods": ["GET", "POST", "OPTIONS"],
+        "allow_headers": ["Content-Type"],
+        "always_send": False
+    }}
+)
 
 estado_bibo = {
     "expressao": "calmo", "direcao": "centro",

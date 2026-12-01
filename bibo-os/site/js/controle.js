@@ -8,6 +8,7 @@ document.addEventListener("DOMContentLoaded", () => {
   "use strict";
 
   const $ = id => document.getElementById(id);
+  const api = window.BibouEstado?.url || (rota => "http://127.0.0.1:5002/api/" + rota);
 
   const sidebar = $("sidebar");
   const menuToggle = $("menuToggle");
@@ -33,6 +34,9 @@ document.addEventListener("DOMContentLoaded", () => {
     tras_direita: "Recuando à direita",
     acenar: "Acenando",
     dancar: "Dançando",
+    bracos: "Movimentando os braços",
+    cabeca: "Movimentando a cabeça",
+    cumprimentar: "Cumprimentando",
     feliz: "Expressão feliz",
     descansar: "Descansando",
     parar: "Em repouso"
@@ -56,11 +60,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const intervaloJoystick = 100;
 
   let velocidade = 50;
+  let velocidadeSelecionada = false;
   let movimento = "parar";
   let fonteAtiva = null;
   let pointerAtivo = null;
-  let teclaAtiva = null;
+  const teclasPressionadas = new Set();
   let timerAcao = null;
+  let sessaoGesto = null;
+  let botaoAcao = null;
   let sessaoControle = null;
   let movimentoRemoto = null;
   let movimentoEmAndamento = false;
@@ -107,6 +114,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function limparTimer() {
+    botaoAcao?.botao.classList.remove("active");
+    botaoAcao = null;
     if (timerAcao !== null) {
       clearTimeout(timerAcao);
       timerAcao = null;
@@ -117,7 +126,7 @@ document.addEventListener("DOMContentLoaded", () => {
     movimentoAtual.textContent = nomes[movimento];
 
     robo.classList.remove(
-      "moving", "dancing", "waving", "happy"
+      "moving", "dancing", "waving", "happy", "nodding"
     );
 
     document.querySelectorAll(
@@ -125,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ).forEach(botao => {
       botao.classList.toggle(
         "pressed",
-        botao.dataset.direcao === movimento
+        movimento.split("_").includes(botao.dataset.direcao)
       );
     });
 
@@ -133,12 +142,16 @@ document.addEventListener("DOMContentLoaded", () => {
       robo.classList.add("moving");
     }
 
-    if (movimento === "dancar") {
+    if (movimento === "dancar" || movimento === "bracos") {
       robo.classList.add("dancing");
     }
 
-    if (movimento === "acenar") {
+    if (movimento === "acenar" || movimento === "cumprimentar") {
       robo.classList.add("waving");
+    }
+
+    if (movimento === "cabeca" || movimento === "cumprimentar") {
+      robo.classList.add("nodding");
     }
 
     if (movimento === "feliz") {
@@ -176,8 +189,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function pararTudo() {
     pararMovimentoRemoto();
+    if (sessaoGesto) {
+      enviarParadaOrdenada(sessaoGesto);
+      sessaoGesto = null;
+    }
     pointerAtivo = null;
-    teclaAtiva = null;
+    teclasPressionadas.clear();
     centralizarJoystick();
     definirMovimento("parar");
   }
@@ -193,9 +210,10 @@ document.addEventListener("DOMContentLoaded", () => {
       // Uma abertura atrasada não pode substituir uma sessão mais nova desta página.
       if (anterior) await anterior.pronta.catch(() => {});
       const resposta = await fetch(
-        "http://127.0.0.1:5001/api/controle/sessao",
+        api("controle/sessao"),
         {
           method: "POST",
+          signal: window.AbortSignal?.timeout(2500),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sessao: sessao.id })
         }
@@ -215,10 +233,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const parada = comando === "parar";
     if (parada) await sessao.pronta;
     const resposta = await fetch(
-      "http://127.0.0.1:5001" + endpoint,
+      api(endpoint),
       {
         method: "POST",
         keepalive: parada,
+        signal: window.AbortSignal?.timeout(2500),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           comando,
@@ -247,18 +266,22 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function enviarParadaOrdenada(sessao) {
-    enviarComandoOrdenado("/api/controle/parar", "parar", sessao)
+    enviarComandoOrdenado("controle/parar", "parar", sessao)
       .catch(erro => {
         if (sessao === sessaoControle) mostrarFalhaControle(erro);
       });
   }
 
   function iniciarMovimentoRemoto(direcao, pointerId, intensidade) {
+    if (sessaoGesto) {
+      enviarParadaOrdenada(sessaoGesto);
+      sessaoGesto = null;
+    }
     const sessao = abrirSessaoControle();
     const remoto = {
       direcao,
       intensidade,
-      intervalo: intensidade === undefined ? 400 : intervaloJoystick,
+      intervalo: pointerId !== null && fonteAtiva === "botao" ? 400 : intervaloJoystick,
       pointerId,
       sessao,
       timer: null
@@ -288,7 +311,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       // Ler a posição só no envio descarta todas as posições intermediárias.
       await enviarComandoOrdenado(
-        "/api/controle/movimento", remoto.direcao, remoto.sessao, remoto.intensidade
+        "controle/movimento", remoto.direcao, remoto.sessao, remoto.intensidade
       );
     } catch (erro) {
       if (movimentoRemoto === remoto) {
@@ -303,7 +326,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function solicitarParada() {
     // A resposta visual local não espera pela rede.
-    const remoto = movimentoRemoto;
+    const remoto = movimentoRemoto || sessaoGesto;
     pararTudo();
 
     if (remoto) return;
@@ -315,9 +338,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const resposta = await fetch(
-        "http://127.0.0.1:5001/api/controle/parar",
+        api("controle/parar"),
         {
           method: "POST",
+          signal: window.AbortSignal?.timeout(2500),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ comando: "parar" })
         }
@@ -344,10 +368,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   velocidadeInput.addEventListener("input", () => {
     velocidade = Number(velocidadeInput.value);
+    velocidadeSelecionada = true;
     velocidadeValor.textContent = velocidade + "%";
 
-    if (fonteAtiva !== "joystick" && ["frente", "tras", "esquerda", "direita"]
-        .includes(movimento)) {
+    if (fonteAtiva === "teclado") {
+      movimentoRemoto.intensidade = velocidade;
+      compartilharVelocidade(velocidade);
+    } else if (fonteAtiva === "botao") {
+      movimentoRemoto.intensidade = velocidade;
       compartilharVelocidade(velocidade);
     }
   });
@@ -405,7 +433,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   joystick.addEventListener("pointerdown", evento => {
-    if (pointerAtivo !== null || movimentoRemoto) return;
+    if (pointerAtivo !== null || movimentoRemoto || teclasPressionadas.size) return;
 
     pointerAtivo = evento.pointerId;
     joystick.setPointerCapture(evento.pointerId);
@@ -431,7 +459,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let idPointer = null;
 
     botao.addEventListener("pointerdown", evento => {
-      if (idPointer !== null || pointerAtivo !== null || movimentoRemoto) return;
+      if (idPointer !== null || pointerAtivo !== null ||
+          movimentoRemoto || teclasPressionadas.size) return;
 
       idPointer = evento.pointerId;
       botao.setPointerCapture(evento.pointerId);
@@ -440,7 +469,9 @@ document.addEventListener("DOMContentLoaded", () => {
         botao.dataset.direcao,
         "botao"
       );
-      iniciarMovimentoRemoto(botao.dataset.direcao, evento.pointerId);
+      iniciarMovimentoRemoto(
+        botao.dataset.direcao, evento.pointerId, velocidadeSelecionada ? velocidade : undefined
+      );
     });
 
     function soltar(evento) {
@@ -450,8 +481,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (movimentoRemoto?.pointerId === evento.pointerId) {
         pararTudo();
-      } else if (fonteAtiva === "botao") {
-        definirMovimento("parar");
       }
     }
 
@@ -462,39 +491,71 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // TECLADO W/A/S/D E SETAS
 
-  document.addEventListener("keydown", evento => {
-    const elemento = document.activeElement;
+  function campoDeEdicao(elemento) {
+    return elemento?.isContentEditable ||
+      elemento?.matches?.("textarea, select, input:not([type=range]), [role=textbox]");
+  }
 
-    if (
-      elemento &&
-      ["INPUT", "TEXTAREA", "SELECT"].includes(elemento.tagName)
-    ) {
+  function atualizarMovimentoTeclado() {
+    const direcoes = new Set([...teclasPressionadas].map(tecla => teclas[tecla]));
+    const dx = Number(direcoes.has("direita")) - Number(direcoes.has("esquerda"));
+    const dy = Number(direcoes.has("tras")) - Number(direcoes.has("frente"));
+
+    if (!dx && !dy) {
+      if (fonteAtiva === "teclado") {
+        pararMovimentoRemoto();
+        centralizarJoystick();
+        definirMovimento("parar");
+      }
       return;
     }
 
-    const tecla = evento.key.toLowerCase();
-    const direcao = teclas[tecla];
+    const setor = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+    const direcao = direcoesJoystick[(setor + 8) % 8];
+    if (fonteAtiva === "teclado" && movimento === direcao) return;
 
-    if (!direcao || pointerAtivo !== null) return;
+    const alcance = joystick.getBoundingClientRect().width * 0.29;
+    const deslocamento = alcance / Math.hypot(dx, dy);
+    handle.style.left = `calc(50% + ${dx * deslocamento}px)`;
+    handle.style.top = `calc(50% + ${dy * deslocamento}px)`;
+    definirMovimento(direcao, "teclado");
+
+    if (movimentoRemoto) {
+      movimentoRemoto.direcao = direcao;
+    } else {
+      iniciarMovimentoRemoto(direcao, null, velocidade);
+    }
+  }
+
+  document.addEventListener("keydown", evento => {
+    if (evento.isComposing || campoDeEdicao(evento.target) ||
+        campoDeEdicao(document.activeElement)) return;
+
+    const tecla = evento.key.toLowerCase();
+    if (tecla === " ") {
+      evento.preventDefault();
+      if (!evento.repeat) solicitarParada();
+      return;
+    }
+
+    if (!Object.hasOwn(teclas, tecla) || evento.altKey ||
+        evento.ctrlKey || evento.metaKey || document.hidden) return;
 
     evento.preventDefault();
+    if (evento.repeat || pointerAtivo !== null || fonteAtiva === "botao") return;
 
-    if (teclaAtiva === tecla && evento.repeat) return;
-
-    teclaAtiva = tecla;
-    definirMovimento(direcao, "teclado");
+    teclasPressionadas.add(tecla);
+    atualizarMovimentoTeclado();
   });
 
   document.addEventListener("keyup", evento => {
-    const tecla = evento.key.toLowerCase();
-
-    if (tecla !== teclaAtiva) return;
-
-    teclaAtiva = null;
-
-    if (fonteAtiva === "teclado") {
-      definirMovimento("parar");
+    if (teclasPressionadas.delete(evento.key.toLowerCase())) {
+      atualizarMovimentoTeclado();
     }
+  });
+
+  document.addEventListener("focusin", evento => {
+    if (teclasPressionadas.size && campoDeEdicao(evento.target)) pararTudo();
   });
 
   // AÇÕES ESPECIAIS
@@ -502,23 +563,43 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(
     "[data-acao]"
   ).forEach(botao => {
-    botao.addEventListener("click", () => {
+    botao.addEventListener("click", async () => {
       pararTudo();
 
       const acao = botao.dataset.acao;
-
       definirMovimento(acao, "acao");
-
+      const acaoAtual = { botao };
+      botaoAcao = acaoAtual;
       botao.classList.add("active");
 
-      timerAcao = setTimeout(() => {
-        botao.classList.remove("active");
-        timerAcao = null;
-
-        if (fonteAtiva === "acao") {
-          definirMovimento("parar");
+      try {
+        let duracao = 2200;
+        if (acao === "feliz" || acao === "descansar") {
+          const resposta = await fetch(api("rosto"), {
+            method: "POST",
+            signal: window.AbortSignal?.timeout(2500),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ expressao: acao === "feliz" ? "feliz" : "sonolento" })
+          });
+          if (!resposta.ok) throw new Error("Expressão recusada.");
+        } else {
+          const sessao = abrirSessaoControle();
+          sessaoGesto = sessao;
+          await sessao.pronta;
+          if (sessaoGesto !== sessao) return;
+          const resposta = await enviarComandoOrdenado("controle/gesto", acao, sessao);
+          duracao = resposta.duracao_ms;
         }
-      }, 2200);
+        if (botaoAcao !== acaoAtual) return;
+        timerAcao = setTimeout(() => {
+          sessaoGesto = null;
+          definirMovimento("parar");
+        }, duracao);
+      } catch (erro) {
+        if (botaoAcao !== acaoAtual) return;
+        pararTudo();
+        mostrarFalhaControle(erro);
+      }
     });
   });
 

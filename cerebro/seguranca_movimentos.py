@@ -3,8 +3,8 @@ from gerenciador_sensores import GerenciadorSensores
 
 
 class SegurancaMovimentos:
-    def __init__(self):
-        self.gerenciador = GerenciadorSensores()
+    def __init__(self, sensores=None):
+        self.gerenciador = GerenciadorSensores(sensores)
 
     def verificar(self, comando):
         diagnostico = self.gerenciador.consultar()

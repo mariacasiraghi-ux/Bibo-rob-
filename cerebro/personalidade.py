@@ -8,10 +8,10 @@ from contexto import ContextoBibo
 
 
 class PersonalidadeBibo:
-    def __init__(self):
+    def __init__(self, memoria=None):
         self.nome = "BIBO"
         self.humor = "feliz"
-        self.memoria = MemoriaBibo()
+        self.memoria = MemoriaBibo() if memoria is None else memoria
         self.contexto = ContextoBibo()
 
         self.respostas = {

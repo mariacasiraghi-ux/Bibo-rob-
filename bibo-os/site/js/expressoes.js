@@ -9,7 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const $ = id => document.getElementById(id);
   const CHAVE = "bibou_os_olhos_v1";
-  const SERVIDOR_ROSTO = "http://127.0.0.1:5000/estado";
+  const SERVIDOR_ROSTO = window.BibouEstado.url("rosto");
   let ultimaPiscadaRemota = null;
   let ultimaExpressaoRemota = null;
   let ultimaDirecaoRemota = null;
@@ -28,82 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const menuToggle = $("menuToggle");
   const overlay = $("overlay");
 
-  // Cada expressão possui dois caminhos vetoriais.
-  // Coordenadas projetadas para 320 x 240.
-
-  const expressoes = {
-    feliz: {
-      nome: "Feliz",
-      descricao: "Olhinhos alegres e acolhedores.",
-      olhos: [
-        "M57 139 Q92 78 127 139 Q117 157 107 137 Q92 112 77 137 Q67 157 57 139 Z",
-        "M193 139 Q228 78 263 139 Q253 157 243 137 Q228 112 213 137 Q203 157 193 139 Z"
-      ]
-    },
-
-    triste: {
-      nome: "Triste",
-      descricao: "Um olhar delicado e um pouco caído.",
-      olhos: [
-        "M57 112 Q88 130 127 116 Q125 157 96 160 Q65 158 57 112 Z",
-        "M193 116 Q232 130 263 112 Q255 158 224 160 Q195 157 193 116 Z"
-      ]
-    },
-
-    surpreso: {
-      nome: "Surpreso",
-      descricao: "Olhos grandes e atentos ao inesperado.",
-      olhos: [
-        "M92 69 C66 69 62 100 62 122 C62 155 75 177 92 177 C109 177 122 155 122 122 C122 100 118 69 92 69 Z",
-        "M228 69 C202 69 198 100 198 122 C198 155 211 177 228 177 C245 177 258 155 258 122 C258 100 254 69 228 69 Z"
-      ]
-    },
-
-    calmo: {
-      nome: "Calmo",
-      descricao: "Olhos relaxados e tranquilos.",
-      olhos: [
-        "M56 126 Q92 145 128 126 Q120 151 92 152 Q64 151 56 126 Z",
-        "M192 126 Q228 145 264 126 Q256 151 228 152 Q200 151 192 126 Z"
-      ]
-    },
-
-    carinho: {
-      nome: "Carinho",
-      descricao: "Um olhar doce, suave e acolhedor.",
-      olhos: [
-        "M55 143 Q92 72 129 143 Q121 160 111 143 Q92 115 73 143 Q63 160 55 143 Z",
-        "M191 143 Q228 72 265 143 Q257 160 247 143 Q228 115 209 143 Q199 160 191 143 Z"
-      ]
-    },
-
-    sono: {
-      nome: "Sono",
-      descricao: "Olhos quase fechados, em descanso.",
-      olhos: [
-        "M56 132 Q92 141 128 132 Q124 147 92 149 Q60 147 56 132 Z",
-        "M192 132 Q228 141 264 132 Q260 147 228 149 Q196 147 192 132 Z"
-      ]
-    },
-
-    curioso: {
-      nome: "Curioso",
-      descricao: "Olhos atentos, procurando novidades.",
-      olhos: [
-        "M100 78 C79 78 72 99 72 122 C72 147 80 161 100 161 C120 161 128 147 128 122 C128 99 121 78 100 78 Z",
-        "M232 91 C214 91 208 108 208 127 C208 146 214 158 232 158 C250 158 256 146 256 127 C256 108 250 91 232 91 Z"
-      ]
-    },
-
-    animado: {
-      nome: "Animado",
-      descricao: "Olhos vibrantes e cheios de energia.",
-      olhos: [
-        "M92 70 L105 105 L138 119 L108 134 L92 173 L76 134 L46 119 L79 105 Z",
-        "M228 70 L241 105 L274 119 L244 134 L228 173 L212 134 L182 119 L215 105 Z"
-      ]
-    }
-  };
+  const expressoes = window.BibouExpressoes;
 
   let atual = "feliz";
   let olhar = "centro";
@@ -277,6 +202,7 @@ document.addEventListener("DOMContentLoaded", () => {
       atual = botao.dataset.expressao;
       renderizar();
       salvar();
+      publicarRosto({ expressao: atual === "sono" ? "sonolento" : atual });
     });
   });
 
@@ -287,12 +213,16 @@ document.addEventListener("DOMContentLoaded", () => {
       olhar = botao.dataset.olhar;
       renderizar();
       salvar();
+      publicarRosto({ direcao: olhar });
     });
   });
 
   // PISCAR MANUALMENTE
 
-  $("piscarAgora").addEventListener("click", piscar);
+  $("piscarAgora").addEventListener("click", () => {
+    piscar();
+    publicarRosto({ piscar: true });
+  });
 
   // ANIMAÇÕES AUTOMÁTICAS
 
@@ -364,13 +294,27 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // SINCRONIZACAO COM O CEREBRO PYTHON (SEM ALTERAR O SVG ORIGINAL)
+  async function publicarRosto(dados) {
+    try {
+      const resposta = await fetch(SERVIDOR_ROSTO, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dados)
+      });
+      if (!resposta.ok) throw new Error("O cérebro recusou o comando.");
+      if (dados.piscar) ultimaPiscadaRemota = (await resposta.json()).piscada_id;
+    } catch {
+      console.warn("Prévia local ativa. Não foi possível sincronizar o rosto.");
+    }
+  }
+
   async function sincronizarComCerebro() {
     try {
       const resposta = await fetch(SERVIDOR_ROSTO, { cache: "no-store" });
       if (!resposta.ok) return;
       const dados = await resposta.json();
 
-      const exp = dados.expressao === "normal" ? "calmo" : dados.expressao;
+      const exp = { normal: "neutro", sonolento: "sono" }[dados.expressao] || dados.expressao;
       if (expressoes[exp] && exp !== ultimaExpressaoRemota) {
         atual = exp;
         ultimaExpressaoRemota = exp;

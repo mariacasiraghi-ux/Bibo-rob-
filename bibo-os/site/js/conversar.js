@@ -20,6 +20,27 @@ document.addEventListener("DOMContentLoaded", () => {
   const sidebar = $("sidebar");
   const menuToggle = $("menuToggle");
   const overlay = $("overlay");
+  const painelConversa = $("painelConversa");
+  const abrirPainel = $("abrirPainelConversa");
+  const fecharPainel = $("fecharPainelConversa");
+  const fundoPainel = $("fundoPainelConversa");
+  const pessoas = window.BibouPessoas;
+  const seletorPessoa = $("pessoaAtiva");
+  const revisarGeral = $("revisarMemoriaGeral");
+  let propostasGerais = [];
+  const historicoVisitante = [];
+  let nomeVisitante = "";
+  let pessoaAtiva = pessoas.ativo();
+  let cancelarEscuta = () => {};
+  const emojis = window.BibouEmojis;
+  const limparPreviaEmojis = emojis.conectar({
+    entrada,
+    controle: $("controleEmojis"),
+    botao: $("abrirEmojis"),
+    seletor: $("seletorEmojis"),
+    previa: $("previaEmojis"),
+    ajustar: ajustarAltura
+  });
 
   let historico = [];
   let respondendo = false;
@@ -41,8 +62,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
   overlay.addEventListener("click", fecharMenu);
 
+  function alternarPainel(aberto, devolverFoco = true) {
+    if (aberto) fecharMenu();
+    painelConversa.classList.toggle("painel-aberto", aberto);
+    fundoPainel.hidden = !aberto;
+    abrirPainel.setAttribute("aria-expanded", String(aberto));
+    if (aberto) fecharPainel.focus();
+    else if (devolverFoco) abrirPainel.focus();
+  }
+
+  abrirPainel.addEventListener("click", () => alternarPainel(true));
+  fecharPainel.addEventListener("click", () => alternarPainel(false));
+  fundoPainel.addEventListener("click", () => alternarPainel(false));
+  window.matchMedia("(max-width: 900px)").addEventListener("change", () => alternarPainel(false, false));
+
   document.addEventListener("keydown", evento => {
-    if (evento.key === "Escape") fecharMenu();
+    if (evento.key !== "Escape") return;
+    if (!fundoPainel.hidden) alternarPainel(false);
+    else fecharMenu();
   });
 
   // PREFERÊNCIAS
@@ -68,7 +105,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // HISTÓRICO
 
-  function carregarHistorico() {
+  function carregarHistorico(pessoa = pessoaAtiva) {
+    if (pessoa === pessoas.visitante) return historicoVisitante.slice();
+    if (pessoa !== pessoas.anterior) return pessoas.obter(pessoa)?.historico || [];
     try {
       const dados = JSON.parse(localStorage.getItem(CHAVE));
 
@@ -85,11 +124,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function salvarHistorico() {
+  function atualizarHistorico(pessoa, atualizar) {
+    if (pessoa === pessoas.visitante) {
+      const atualizado = atualizar(historicoVisitante.slice()).slice(-LIMITE);
+      historicoVisitante.splice(0, historicoVisitante.length, ...atualizado);
+      return;
+    }
+    if (pessoa !== pessoas.anterior) {
+      pessoas.alterarHistorico(pessoa, atualizar);
+      return;
+    }
     try {
       localStorage.setItem(
         CHAVE,
-        JSON.stringify(historico.slice(-LIMITE))
+        JSON.stringify(atualizar(carregarHistorico(pessoas.anterior)).slice(-LIMITE))
       );
     } catch (erro) {
       console.warn("Não foi possível salvar o chat:", erro);
@@ -125,7 +173,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const balao = document.createElement("div");
     balao.className = "message-bubble";
-    balao.textContent = texto;
+    emojis.renderizar(balao, texto);
 
     const horario = document.createElement("time");
     horario.className = "message-time";
@@ -140,7 +188,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function mostrarBoasVindas() {
-    const usuario = preferencias().usuario.nome;
+    const perfil = pessoas.obter(pessoaAtiva);
+    const usuario = perfil?.apelido || perfil?.nome;
     const nome = nomeRobo();
 
     const bloco = document.createElement("div");
@@ -156,7 +205,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const descricao = document.createElement("p");
     descricao.textContent = usuario
       ? `Olá, ${usuario}! Estou aqui para conversar com você.`
-      : "Estou aqui para conversar com você.";
+      : pessoaAtiva === pessoas.visitante
+        ? "Olá! Como você gostaria que eu chamasse você?"
+        : "Este é o histórico anterior, salvo sem perfil.";
 
     bloco.append(icone, titulo, descricao);
     mensagens.appendChild(bloco);
@@ -176,21 +227,21 @@ document.addEventListener("DOMContentLoaded", () => {
     rolarParaFim();
   }
 
-  function adicionarMensagem(autor, texto) {
+  function adicionarMensagem(autor, texto, pessoa = pessoaAtiva) {
     const item = {
       autor,
       texto,
       hora: formatarHora()
     };
 
+    atualizarHistorico(pessoa, dados => [...dados, item]);
+    if (pessoa !== pessoaAtiva) return;
+
     if (historico.length === 0) {
       mensagens.replaceChildren();
     }
 
-    historico.push(item);
-    historico = historico.slice(-LIMITE);
-
-    salvarHistorico();
+    historico = carregarHistorico();
     criarMensagem(autor, texto, item.hora);
   }
 
@@ -399,10 +450,44 @@ async function enviarTexto(texto) {
 
   if (!mensagem || respondendo) return;
 
-  adicionarMensagem("user", mensagem);
+  const pessoa = pessoaAtiva;
+  const perfil = pessoas.obter(pessoa);
+  const contexto = carregarHistorico(pessoa).slice(-12);
+  const memoria = window.BibouMemoria;
+  if (memoria.declaracaoPrivada(texto)) {
+    entrada.value = "";
+    limparPreviaEmojis();
+    ajustarAltura();
+    const aviso = "Essa mensagem parece conter dados privados. Envie uma versão sem esses dados.";
+    criarMensagem("bot", aviso, formatarHora());
+    falarResposta(aviso, pessoa);
+    return;
+  }
+  const respostaMemoria = memoria.comando(texto, contexto, perfil);
+  try {
+    adicionarMensagem("user", texto, pessoa);
+  } catch {
+    criarMensagem("user", texto, formatarHora());
+    criarMensagem("bot", respostaMemoria || "O navegador não conseguiu salvar o histórico.", formatarHora());
+    entrada.value = "";
+    limparPreviaEmojis();
+    ajustarAltura();
+    return;
+  }
 
   entrada.value = "";
+  limparPreviaEmojis();
   ajustarAltura();
+  if (respostaMemoria !== null) {
+    try {
+      adicionarMensagem("bot", respostaMemoria, pessoa);
+    } catch {
+      criarMensagem("bot", respostaMemoria, formatarHora());
+    }
+    falarResposta(respostaMemoria, pessoa);
+    entrada.focus();
+    return;
+  }
 
   respondendo = true;
   enviar.disabled = true;
@@ -411,15 +496,26 @@ async function enviarTexto(texto) {
   try {
     // Enviar mensagem ao cerebro Python
     const requisicao = await fetch(
-      "http://127.0.0.1:5001/api/conversar",
+      window.BibouEstado.url("conversar"),
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          mensagem: mensagem
-        })
+          mensagem,
+          estilo: perfil?.estilo || (pessoa === pessoas.anterior ? preferencias().usuario.estilo : null) || "fofo",
+          aprendizado: perfil?.aprendizado === true,
+          perfil: perfil ? { nome: perfil.nome, apelido: perfil.apelido, cor: perfil.cor,
+            preferencias: perfil.preferencias,
+            memorias: memoria.contextoIndividual(perfil, mensagem) }
+            : pessoa === pessoas.visitante ? { nome: nomeVisitante } : {},
+          memoria_geral: memoria.contextoGeral(),
+          historico: contexto
+            .filter(item => ["user", "bot"].includes(item.autor))
+            .map(item => ({ role: item.autor === "user" ? "user" : "model", texto: item.texto.slice(0, 4000) }))
+        }),
+        signal: AbortSignal.timeout(25000)
       }
     );
 
@@ -430,37 +526,26 @@ async function enviarTexto(texto) {
     }
 
     const dados = await requisicao.json();
+    if (perfil && Array.isArray(dados.aprendizado)) {
+      try {
+        pessoas.aplicarAprendizado(perfil.id, dados.aprendizado);
+      } catch {
+        $("avisoMicrofone").textContent = "Não foi possível gravar as novas lembranças neste navegador.";
+      }
+    }
+    if (pessoa === pessoaAtiva && Array.isArray(dados.propostas_memoria)) {
+      propostasGerais = dados.propostas_memoria;
+      revisarGeral.hidden = !propostasGerais.length;
+    }
+    if (pessoa === pessoas.visitante && typeof dados.nome_informado === "string") {
+      nomeVisitante = dados.nome_informado.slice(0, 60);
+    }
 
     esconderDigitando();
 
-    // Mostrar a resposta real do cerebro
-    adicionarMensagem(
-      "bot",
-      dados.texto || "Nao consegui responder agora."
-    );
-
-    // Atualizar a expressao facial do BIBOU
-    if (dados.expressao) {
-      try {
-        await fetch(
-          "http://127.0.0.1:5000/estado",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              expressao: dados.expressao
-            })
-          }
-        );
-      } catch (erroRosto) {
-        console.warn(
-          "Nao foi possivel atualizar o rosto:",
-          erroRosto
-        );
-      }
-    }
+    const resposta = dados.texto || "Não consegui responder agora.";
+    adicionarMensagem("bot", resposta, pessoa);
+    falarResposta(resposta, pessoa);
 
   } catch (erro) {
     console.error("Erro na conversa:", erro);
@@ -469,20 +554,40 @@ async function enviarTexto(texto) {
 
     adicionarMensagem(
       "bot",
-      "Nao consegui me conectar ao meu cerebro Python. Verifique se o servidor esta ligado."
+      "Nao consegui me conectar ao meu cerebro Python. Verifique se o servidor esta ligado.",
+      pessoa
     );
 
   } finally {
     respondendo = false;
     enviar.disabled = false;
-    entrada.focus();
+    if (pessoa === pessoaAtiva) entrada.focus();
   }
 }
 
+  function falarResposta(resposta, pessoa) {
+    if (pessoa === pessoaAtiva && $("respostasFaladas").checked) {
+      const textoFalado = emojis.paraFala(resposta);
+      if (textoFalado) window.BibouVoz?.falar(textoFalado);
+    }
+  }
 
   formulario.addEventListener("submit", evento => {
     evento.preventDefault();
     enviarTexto(entrada.value);
+  });
+
+  revisarGeral.addEventListener("click", () => {
+    const proposta = propostasGerais.shift();
+    revisarGeral.hidden = !propostasGerais.length;
+    if (!proposta || !window.confirm(`Atualizar a memória compartilhada com esta informação?\n\n${proposta.texto}`)) return;
+    try {
+      const salva = window.BibouMemoria.confirmarProposta(proposta);
+      adicionarMensagem("bot", salva ? "Informação confirmada e salva na memória geral."
+        : "Não consegui confirmar a atualização da memória geral.");
+    } catch {
+      adicionarMensagem("bot", "Não consegui salvar a sugestão de memória geral.");
+    }
   });
 
   entrada.addEventListener("keydown", evento => {
@@ -509,6 +614,7 @@ async function enviarTexto(texto) {
   // LIMPAR CONVERSA
 
   limpar.addEventListener("click", () => {
+    if (respondendo) return;
     const confirmar = window.confirm(
       "Deseja apagar o histórico demonstrativo desta conversa?"
     );
@@ -523,8 +629,9 @@ async function enviarTexto(texto) {
     respondendo = false;
     enviar.disabled = false;
 
-    historico = [];
-    salvarHistorico();
+    atualizarHistorico(pessoaAtiva, () => []);
+    if (pessoaAtiva === pessoas.visitante) nomeVisitante = "";
+    historico = carregarHistorico();
     renderizarHistorico();
     entrada.focus();
   });
@@ -539,9 +646,56 @@ async function enviarTexto(texto) {
 
   // INICIAR
 
+  function atualizarPessoa() {
+    pessoas.preencherSeletor(seletorPessoa);
+    const nova = pessoas.ativo();
+    if (nova === pessoaAtiva) return;
+    cancelarEscuta();
+    window.speechSynthesis?.cancel();
+    pessoaAtiva = nova;
+    propostasGerais = [];
+    revisarGeral.hidden = true;
+    entrada.value = "";
+    limparPreviaEmojis();
+    ajustarAltura();
+    esconderDigitando();
+    historico = carregarHistorico();
+    renderizarHistorico();
+  }
+
+  pessoas.preencherSeletor(seletorPessoa);
+  seletorPessoa.addEventListener("change", () => {
+    if (seletorPessoa.value === "cadastrar") {
+      seletorPessoa.value = pessoas.ativo();
+      window.location.assign("pessoas.html?novo=1");
+    } else {
+      pessoas.confirmarIdentidade(seletorPessoa.value);
+    }
+  });
+  window.addEventListener("bibou:pessoas", atualizarPessoa);
   historico = carregarHistorico();
   renderizarHistorico();
   ajustarAltura();
+  cancelarEscuta = window.BibouVoz?.conectar({
+    botao: $("microfoneBibou"),
+    aviso: $("avisoMicrofone"),
+    painel: {
+      permissao: $("permissaoVoz"), diagnostico: $("diagnosticoVoz"), ajuda: $("ajudaVoz"),
+      solicitar: $("solicitarVoz"), entrada: $("entradaVoz"), testar: $("testarVoz"),
+      nivel: $("nivelVoz"), voz: $("vozBibou"), volume: $("volumeVoz"),
+      velocidade: $("velocidadeVoz"), tonalidade: $("tonalidadeVoz"),
+      demonstrar: $("demonstrarVoz"), automatico: $("respostasFaladas"),
+      escuta: $("habilitarEscuta"), palavra: $("palavraVoz"), estado: $("estadoEscuta")
+    },
+    receber: texto => {
+      if (respondendo) {
+        entrada.value = texto;
+        ajustarAltura();
+        return;
+      }
+      enviarTexto(texto.slice(0, entrada.maxLength));
+    }
+  }) || cancelarEscuta;
 
   console.log("BIBOU OS — Conversar Premium carregado!");
 });

@@ -3,8 +3,6 @@ import os
 import sys
 import unicodedata
 
-from dotenv import load_dotenv
-
 # Localizar a pasta principal
 PASTA_PRINCIPAL = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
@@ -13,22 +11,12 @@ PASTA_PRINCIPAL = os.path.dirname(
 if PASTA_PRINCIPAL not in sys.path:
     sys.path.insert(0, PASTA_PRINCIPAL)
 
-from config import (
-    MODO_IA,
-    MODELO_IA,
-    MAX_CARACTERES_PERGUNTA,
-    MAX_TOKENS_RESPOSTA,
-    TIMEOUT_IA
-)
+from config import MODO_IA, MAX_CARACTERES_PERGUNTA
 
-try:
+if __package__:
     from .ia_gemini import IAGeminiBibo
-except ImportError:
+else:
     from ia_gemini import IAGeminiBibo
-
-load_dotenv(
-    os.path.join(PASTA_PRINCIPAL, ".env")
-)
 
 
 class InteligenciaBibo:
@@ -71,7 +59,7 @@ class InteligenciaBibo:
 
         return " ".join(texto.split())
 
-    def responder(self, pergunta, historico=None):
+    def responder(self, pergunta, historico=None, tom="", memoria=None, fatos=None):
         pergunta = pergunta.strip()
 
         if not pergunta:
@@ -91,9 +79,12 @@ class InteligenciaBibo:
 
         if self.modo == "gemini":
             return self.ia_gemini.responder(
-        pergunta,
-        historico=historico
-    )
+                pergunta,
+                historico=historico,
+                tom=tom,
+                memoria=memoria,
+                fatos=fatos
+            )
 
         return {
             "texto": "Meu modo de inteligência não foi reconhecido.",

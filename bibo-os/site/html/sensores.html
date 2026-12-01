@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="../css/sensores.css">
 
   <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/sensores.js" defer></script>
 
 </head>
@@ -51,6 +52,7 @@
         <a href="memoria.html" class="menu-item">
           <span class="nav-icon">◇</span> Memória
         </a>
+        <a class="menu-item" href="pessoas.html"><span class="nav-icon">◉</span> Pessoas</a>
         <a href="sensores.html" class="menu-item ativo" aria-current="page">
           <span class="nav-icon">⌁</span> Sensores
         </a>
@@ -324,7 +326,7 @@
             </div>
 
             <div class="sensors-slider-area">
-              <label for="ajusteMotores">Velocidade simulada</label>
+              <label for="ajusteMotores">Teste de velocidade virtual (até 1,5 s)</label>
               <input id="ajusteMotores" type="range" min="0" max="100" value="0">
               <div class="sensors-range-labels">
                 <span>Parado</span>
@@ -335,7 +337,7 @@
           </section>
 
           <!-- RECARGA -->
-          <section class="sensors-panel">
+          <section class="sensors-panel" id="recarga">
             <div class="sensors-panel-header">
               <div>
                 <span class="sensors-overline">BASE INTELIGENTE</span>

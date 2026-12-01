@@ -19,8 +19,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const desconectar = $("desconectar");
   const resultadoBusca = $("resultadoBusca");
 
-  let timerBusca = null;
-  let timerConexao = null;
+  let tentativaConexao = 0;
   let timerToast = null;
   let conexao = "desconectado";
 
@@ -246,19 +245,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // CONEXÃO DEMONSTRATIVA
-
-  function sincronizarConexao() {
-    try {
-      window.BibouEstado?.atualizar?.({
-        conexao: conexao === "conectado"
-          ? "conectado"
-          : "desconectado"
-      });
-    } catch (erro) {
-      console.warn("Erro ao sincronizar conexão:", erro);
-    }
-  }
+  // CONEXÃO COM O SIMULADOR
 
   function definirConexao(status, descricao) {
     conexao = status;
@@ -298,79 +285,38 @@ document.addEventListener("DOMContentLoaded", () => {
       resultadoBusca.hidden = true;
     }
 
-    sincronizarConexao();
   }
 
-  buscar.addEventListener("click", () => {
-    if (conexao !== "desconectado") return;
-
-    resultadoBusca.hidden = true;
-
-    definirConexao(
-      "buscando",
-      "Buscando um dispositivo virtual..."
-    );
-
-    buscar.textContent = "⌛ Buscando...";
-
-    clearTimeout(timerBusca);
-
-    timerBusca = setTimeout(() => {
-      timerBusca = null;
-
-      definirConexao(
-        "encontrado",
-        "Um BIBOU virtual está disponível."
-      );
-
-      resultadoBusca.hidden = false;
-      buscar.textContent = "⌕ Buscar dispositivo";
-
-      tocarSom();
-      mostrarToast("BIBOU virtual encontrado!");
-    }, 1800);
-  });
-
-  conectar.addEventListener("click", () => {
-    if (conexao !== "encontrado") return;
-
-    definirConexao(
-      "conectando",
-      "Estabelecendo conexão demonstrativa..."
-    );
-
-    clearTimeout(timerConexao);
-
-    timerConexao = setTimeout(() => {
-      timerConexao = null;
-
-      definirConexao(
-        "conectado",
-        "Pareamento demonstrativo concluído. Nenhum robô físico está conectado."
-      );
-
-      tocarSom();
-      mostrarToast("Conexão demonstrativa concluída!");
-    }, 1200);
-  });
-
-  desconectar.addEventListener("click", () => {
-    clearTimeout(timerBusca);
-    clearTimeout(timerConexao);
-
-    timerBusca = null;
-    timerConexao = null;
-
-    resultadoBusca.hidden = true;
-    buscar.textContent = "⌕ Buscar dispositivo";
-
-    definirConexao(
-      "desconectado",
-      "Nenhuma conexão demonstrativa ativa."
-    );
-
+  async function verificarSimulador(status, sucesso) {
+    const tentativa = ++tentativaConexao;
+    definirConexao(status, "Consultando o cérebro Python…");
+    const leitura = await window.BibouEstado.consultar();
+    if (tentativa !== tentativaConexao) return;
+    if (!leitura) {
+      definirConexao("desconectado", "Não foi possível acessar o ESP32 virtual.");
+      return;
+    }
+    definirConexao(sucesso, sucesso === "conectado"
+      ? "A API Python confirmou a conexão com o ESP32 virtual."
+      : "Um ESP32 virtual está disponível.");
+    resultadoBusca.hidden = sucesso === "conectado";
     tocarSom();
-    mostrarToast("Dispositivo virtual desconectado.");
+  }
+
+  buscar.addEventListener("click", () => verificarSimulador("buscando", "encontrado"));
+  conectar.addEventListener("click", () => verificarSimulador("conectando", "conectado"));
+  desconectar.addEventListener("click", () => {
+    tentativaConexao++;
+    resultadoBusca.hidden = true;
+    definirConexao("desconectado", "Sessão de diagnóstico encerrada nesta página.");
+    tocarSom();
+  });
+
+  window.addEventListener("bibou:estado", () => {
+    if ((conexao === "conectado" || conexao === "encontrado") && !window.BibouEstado.ultimaLeitura()) {
+      resultadoBusca.hidden = true;
+      definirConexao("desconectado", "Conexão com o simulador perdida.");
+    }
   });
 
   // TESTE DE NOTIFICAÇÃO
@@ -404,18 +350,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     aplicarConfiguracoes();
 
-    clearTimeout(timerBusca);
-    clearTimeout(timerConexao);
+    tentativaConexao++;
 
-    timerBusca = null;
-    timerConexao = null;
 
     resultadoBusca.hidden = true;
     buscar.textContent = "⌕ Buscar dispositivo";
 
     definirConexao(
       "desconectado",
-      "Nenhuma conexão demonstrativa ativa."
+      "Nenhuma sessão de diagnóstico ativa."
     );
 
     mostrarToast("Configurações restauradas!", true);
@@ -433,8 +376,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // LIMPEZA
 
   window.addEventListener("pagehide", () => {
-    clearTimeout(timerBusca);
-    clearTimeout(timerConexao);
+    tentativaConexao++;
     clearTimeout(timerToast);
   });
 
@@ -446,7 +388,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Não é restaurado automaticamente ao abrir a página.
   definirConexao(
     "desconectado",
-    "Nenhuma conexão demonstrativa ativa."
+    "Nenhuma sessão de diagnóstico ativa."
   );
 
   console.log(

@@ -21,21 +21,25 @@
 
         
 <div class="controles">
-    <button onclick="mudarExpressao('normal')">Normal</button>
-    <button onclick="mudarExpressao('feliz')">Feliz</button>
-    <button onclick="mudarExpressao('triste')">Triste</button>
-    <button onclick="mudarExpressao('surpreso')">Surpreso</button>
-    <button onclick="piscar()">Piscar</button>
+    <button type="button" data-expressao="neutro">Neutro</button>
+    <button type="button" data-expressao="feliz">Feliz</button>
+    <button type="button" data-expressao="triste">Triste</button>
+    <button type="button" data-expressao="surpreso">Surpreso</button>
+    <button type="button" data-expressao="bravo">Bravo</button>
+    <button type="button" data-expressao="assustado">Assustado</button>
+    <button type="button" data-expressao="curioso">Curioso</button>
+    <button type="button" data-expressao="sonolento">Sonolento</button>
+    <button type="button" id="piscarManual">Piscar</button>
 </div>
 
 <h3>Movimentação dos olhos</h3>
 
 <div class="controles">
-    <button onclick="olhar('esquerda')">⬅ Esquerda</button>
-    <button onclick="olhar('cima')">⬆ Cima</button>
-    <button onclick="olhar('baixo')">⬇ Baixo</button>
-    <button onclick="olhar('direita')">Direita ➡</button>
-    <button onclick="olhar('centro')">Centro</button>
+    <button type="button" data-olhar="esquerda">⬅ Esquerda</button>
+    <button type="button" data-olhar="cima">⬆ Cima</button>
+    <button type="button" data-olhar="baixo">⬇ Baixo</button>
+    <button type="button" data-olhar="direita">Direita ➡</button>
+    <button type="button" data-olhar="centro">Centro</button>
 </div>
 
 
@@ -45,4 +49,3 @@
     <script src="script.js"></script>
 </body>
 </html>
-  

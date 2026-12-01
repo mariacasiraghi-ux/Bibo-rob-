@@ -199,3 +199,15 @@ button:hover {
 .olhos.piscando .olho {
     background: #b66aff;
 }
+
+.olhos.assustado .olho, .olhos.animado .olho { height: 128px; }
+.olhos.curioso .olho:first-child { height: 116px; }
+.olhos.curioso .olho:last-child { height: 78px; }
+.olhos.sono .olho, .olhos.sonolento .olho, .olhos.calmo .olho { height: 38px; }
+.olhos.bravo .olho:first-child { transform: rotate(18deg); }
+.olhos.bravo .olho:last-child { transform: rotate(-18deg); }
+.olhos.carinho .olho { border-radius: 45% 45% 65% 65%; }
+
+@media (prefers-reduced-motion: reduce) {
+    .olhos, .olho { transition: none; }
+}

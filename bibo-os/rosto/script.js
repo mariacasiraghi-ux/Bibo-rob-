@@ -2,19 +2,24 @@
 const olhos = document.getElementById("olhos");
 const statusTexto = document.getElementById("status");
 
-const SERVIDOR = "http://127.0.0.1:5000/estado";
+const API_ROSTO = location.protocol === "file:" || ["5500", "5501"].includes(location.port)
+    ? "http://127.0.0.1:5002" : location.origin;
+const SERVIDOR = API_ROSTO + "/api/rosto";
 
 let expressaoAtual = "normal";
 let direcaoAtual = "centro";
 let piscando = false;
 
 let ultimaDirecaoServidor = 0;
+let direcaoServidor = null;
+let ultimaPiscadaServidor = null;
 
 const expressoes = [
     "normal",
     "feliz",
     "triste",
-    "surpreso"
+    "surpreso", "neutro", "bravo", "assustado", "curioso",
+    "sonolento", "sono", "calmo", "carinho", "animado"
 ];
 
 const direcoes = [
@@ -73,6 +78,44 @@ function piscar() {
     }, 180);
 }
 
+async function publicarRosto(dados) {
+    try {
+        const resposta = await fetch(SERVIDOR, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(dados)
+        });
+        if (!resposta.ok) return;
+        const estado = await resposta.json();
+        if (dados.piscar) ultimaPiscadaServidor = estado.piscada_id;
+        if (dados.direcao) {
+            direcaoServidor = estado.direcao;
+            ultimaDirecaoServidor = Date.now();
+        }
+    } catch {
+        // Os controles continuam disponíveis como prévia local.
+    }
+}
+
+document.querySelectorAll("[data-expressao]").forEach(botao => {
+    botao.addEventListener("click", () => {
+        const expressao = botao.dataset.expressao;
+        mudarExpressao(expressao);
+        publicarRosto({ expressao });
+    });
+});
+document.querySelectorAll("[data-olhar]").forEach(botao => {
+    botao.addEventListener("click", () => {
+        const direcao = botao.dataset.olhar;
+        olhar(direcao);
+        publicarRosto({ direcao });
+    });
+});
+document.getElementById("piscarManual").addEventListener("click", () => {
+    piscar();
+    publicarRosto({ piscar: true });
+});
+
 // Movimento automatico dos olhos
 function movimentarOlhos() {
     // Prioriza comandos recentes do servidor
@@ -103,10 +146,15 @@ async function consultarServidor() {
 
         if (
             direcoes.includes(dados.direcao) &&
-            dados.direcao !== "centro"
+            dados.direcao !== direcaoServidor
         ) {
+            direcaoServidor = dados.direcao;
             ultimaDirecaoServidor = Date.now();
             olhar(dados.direcao);
+        }
+        if (Number.isInteger(dados.piscada_id)) {
+            if (ultimaPiscadaServidor !== null && ultimaPiscadaServidor !== dados.piscada_id) piscar();
+            ultimaPiscadaServidor = dados.piscada_id;
         }
 
     } catch (erro) {

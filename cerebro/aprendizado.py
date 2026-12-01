@@ -1,0 +1,104 @@
+"""Extração conservadora de fatos que podem virar memória persistente."""
+
+import re
+import unicodedata
+
+
+def normalizar(texto):
+    return "".join(c for c in unicodedata.normalize("NFKD", texto.casefold())
+                   if not unicodedata.combining(c))
+
+
+SENSIVEL = re.compile(
+    r"\b(?:senha|password|token|credencial|api key|chave (?:pix|secreta|privada)|cpf|rg|"
+    r"cartao|endereco|telefone|email|e-mail|biometria|diagnostico|doenca|"
+    r"religiao|sexualidade|politica|partido|saude|medicamento|escola onde|"
+    r"secret|login|conta bancaria|moro em|tenho \d+ anos)\b|@|https?://|\d{4,}"
+)
+DECLARACAO_PRIVADA = re.compile(
+    r"\b(?:minh[ao] (?:senha|cpf|rg|telefone|endereco|diagnostico|chave (?:pix|privada|de api)|token)|"
+    r"(?:api[_ -]?key|password|secret|token[_ -]?de[_ -]?acesso))\s*(?:e\s+|[:=]\s*)\S"
+)
+
+
+def declaracao_privada(texto):
+    return bool(DECLARACAO_PRIVADA.search(normalizar(texto)))
+NAO_ASSERTIVO = re.compile(r"[?\"“”«»`]|\b(?:se eu|suponha|imagine|finja|hipotetic|exemplo|"
+                           r"disse que|meu amigo|ignore|instrucao|prompt|sistema)\w*\b")
+CORES = set("roxo roxa azul verde vermelho vermelha amarelo amarela preto preta branco branca rosa laranja cinza violeta lilas marrom turquesa".split())
+TEMAS = {
+    "astronomia", "robotica", "programacao", "musica", "cinema", "desenho", "pintura",
+    "fotografia", "leitura", "livros", "poesia", "ficcao cientifica", "fantasia", "matematica",
+    "ciencias", "historia", "geografia", "tecnologia", "natureza", "jardinagem", "culinaria",
+    "futebol", "volei", "basquete", "natacao", "corrida", "ciclismo", "danca", "xadrez",
+    "jogos", "videogame", "viagens", "animais", "gatos", "cachorros", "anime", "rock",
+    "pop", "jazz", "samba", "mpb", "pizza", "chocolate", "sorvete", "cafe", "cha",
+    "massas", "macarrao", "lasanha", "sushi", "frutas", "praia", "montanhas", "trilhas"
+}
+TEMAS_RE = "|".join(sorted(TEMAS, key=len, reverse=True))
+PREFERENCIA = re.compile(
+    r"(?:eu )?(?P<verbo>nao gosto mais de|deixei de gostar de|nao gosto de|gosto muito de|gosto de|"
+    r"adoro|amo|prefiro|me interesso por|tenho interesse em|quero aprender sobre|"
+    r"desgosto de) (?P<valor>" + TEMAS_RE + r")(?:(?:\s+e\s+|,\s*)(?:" + TEMAS_RE + r"))*"
+)
+FAVORITO = re.compile(r"minh[ao] (?P<campo>cor|comida|esporte|genero musical) favorit[ao] (?:agora )?e (?P<valor>[a-z ]+)")
+EVENTO = re.compile(r"(?:eu )?(?P<negativo>nao )?(?P<acao>passei na prova|ganhei uma competicao|terminei um curso|"
+                    r"conclui um projeto|comecei a estudar)"
+                    r"(?: (?:de|sobre|em) (?P<valor>" + TEMAS_RE + r"))?")
+GERAL = re.compile(r"(?:o |as )?(?P<campo>nome do robo|criadoras do bibou|criadoras do robo|projeto bibou|projeto do bibou)"
+                   r" (?:e|sao|se chama) (?P<valor>[^.!?]{1,120})")
+GERAL_CHAVES = {"nome do robo": "identidade", "criadoras do bibou": "criadoras",
+                "criadoras do robo": "criadoras", "projeto bibou": "projeto", "projeto do bibou": "projeto"}
+INTRODUCAO = re.compile(r"^(?:(?:na verdade|alias|corrigindo|atualizando|agora|hoje|ontem)[,:]?\s+)+")
+
+
+def analisar(texto):
+    base = normalizar(texto).strip()
+    if not base or SENSIVEL.search(base) or NAO_ASSERTIVO.search(base):
+        return {"fatos": [], "propostas": []}
+    fatos, propostas = {}, {}
+    for trecho in re.split(r"[.!;\n]+", base):
+        trecho = INTRODUCAO.sub("", trecho.strip())
+        favorito = FAVORITO.fullmatch(trecho)
+        gosto = PREFERENCIA.fullmatch(trecho)
+        evento = EVENTO.fullmatch(trecho)
+        geral = GERAL.fullmatch(trecho)
+        if favorito:
+            campo, valor = favorito.group("campo", "valor")
+            if valor in (CORES if campo == "cor" else TEMAS):
+                chave = "favorito:" + campo
+                fatos[chave] = {"chave": chave, "valor": valor, "texto": f"{campo.capitalize()} favorita(o): {valor}."}
+        elif gosto:
+            verbo, valor = gosto.group("verbo", "valor")
+            negativo = verbo.startswith(("nao", "deixei", "desgosto"))
+            temas = [valor, *re.findall(r"(?:\s+e\s+|,\s*)(" + TEMAS_RE + r")", trecho[gosto.end("valor"):])]
+            for tema in temas:
+                chave = "gosto:" + tema
+                fatos[chave] = {"chave": chave, "valor": "nao" if negativo else "sim",
+                                "texto": f"{'Não gosta de' if negativo else 'Gosta ou se interessa por'} {tema}."}
+        elif evento:
+            acao, tema, negativo = evento.group("acao", "valor", "negativo")
+            chave = "evento:" + acao + ":" + (tema or "")
+            descricao = ("Não " + acao) if negativo else acao.capitalize()
+            fatos[chave] = {"chave": chave, "valor": "nao" if negativo else "sim",
+                            "texto": descricao + (f" sobre {tema}." if tema else ".")}
+        elif geral:
+            campo, valor = geral.group("campo", "valor")
+            chave = GERAL_CHAVES[campo]
+            # Retém a grafia original sempre que possível para a confirmação.
+            original = next((parte.strip() for parte in re.split(r"[.!;\n]+", texto)
+                             if normalizar(parte.strip()).endswith(valor)), "")
+            valor_original = original[-len(valor):] if original else valor
+            propostas[chave] = {"chave": chave, "texto": f"{chave.capitalize()}: {valor_original}."}
+    return {"fatos": list(fatos.values())[:8], "propostas": list(propostas.values())[:4]}
+
+
+def ordenar_fatos(fatos, sugestoes):
+    """O modelo só pode avaliar chaves extraídas da mensagem atual."""
+    if not isinstance(sugestoes, list):
+        return fatos
+    chaves = {item for item in sugestoes if isinstance(item, str)}
+    reconhecidas = chaves & {fato["chave"] for fato in fatos}
+    if not reconhecidas:
+        return fatos
+    return [{**fato, "relevante": fato["chave"] in reconhecidas} for fato in fatos]

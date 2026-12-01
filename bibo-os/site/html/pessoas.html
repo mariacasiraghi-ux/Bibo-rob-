@@ -1,0 +1,124 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15121d">
+  <title>Pessoas | BIBOU OS</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <link rel="stylesheet" href="../css/design-system.css">
+  <link rel="stylesheet" href="../css/memoria.css">
+
+  <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/pessoas.js" defer></script>
+
+</head>
+
+<body class="memoria-premium">
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <a href="dashboard.html" class="logo">
+        <span class="brand-symbol">b<span>.</span></span>
+        <span class="brand-name">bibou <small>OS</small></span>
+      </a>
+
+      <div class="menu-label">WORKSPACE</div>
+      <nav class="menu" aria-label="Menu principal">
+        <a class="menu-item" href="dashboard.html"><span class="nav-icon">⌂</span> Visão geral</a>
+        <a class="menu-item" href="conversar.html"><span class="nav-icon">◌</span> Conversar</a>
+        <a class="menu-item" href="controle.html"><span class="nav-icon">✣</span> Controle</a>
+        <a class="menu-item" href="expressoes.html"><span class="nav-icon">◡</span> Expressões</a>
+
+        <div class="menu-label menu-label-second">SISTEMA</div>
+        <a class="menu-item" href="memoria.html"><span class="nav-icon">◇</span> Memória</a>
+        <a class="menu-item ativo" href="pessoas.html" aria-current="page"><span class="nav-icon">◉</span> Pessoas</a>
+        <a class="menu-item" href="sensores.html"><span class="nav-icon">⌁</span> Sensores</a>
+        <a class="menu-item" href="sensores.html#energia"><span class="nav-icon">ϟ</span> Energia</a>
+        <a class="menu-item" href="configuracoes.html"><span class="nav-icon">⚙</span> Configurações</a>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-device">
+          <span class="sidebar-device-dot"></span>
+          <div>
+            <strong data-bibou-nome>BIBOU</strong>
+            <small>Ambiente de demonstração</small>
+          </div>
+        </div>
+        <p>Interface BIBOU OS · v1.0</p>
+      </div>
+    </aside>
+
+    <div class="overlay" id="overlay" hidden></div>
+
+    <div class="conteudo">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggle" class="menu-toggle" type="button"
+                  aria-label="Abrir menu" aria-expanded="false">☰</button>
+          <div class="breadcrumb">
+            <span>BIBOU OS</span>
+            <span class="breadcrumb-divider">/</span>
+            <strong>Pessoas</strong>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="topbar-demo"><span></span> Modo demonstração</span>
+          <a href="configuracoes.html" class="profile-button"
+             aria-label="Configurações">⚙</a>
+        </div>
+      </header>
+
+      <main class="memory-main">
+        <div class="page-heading">
+          <div>
+            <h1>Pessoas</h1>
+            <p>Gerencie os perfis e as memórias deste navegador.</p>
+          </div>
+          <a class="text-link" href="conversar.html">Abrir Conversar ↗</a>
+        </div>
+        <p id="avisoPessoas" role="status"></p>
+        <div class="memory-layout">
+          <section class="memory-panel">
+            <h2>Perfis cadastrados</h2>
+            <div class="pessoas-lista" id="listaPessoas"></div>
+            <button type="button" class="memory-secondary-button" id="novaPessoa">Novo perfil</button>
+            <h2 id="tituloPerfil">Cadastrar pessoa</h2>
+            <form id="formPessoa" class="memory-form">
+              <div class="memory-field"><label for="nomePessoa">Nome</label><input id="nomePessoa" name="nome" maxlength="60" required></div>
+              <div class="memory-field"><label for="apelidoPessoa">Apelido</label><input id="apelidoPessoa" name="apelido" maxlength="60"></div>
+              <div class="memory-field"><label for="avatarPessoa">Avatar (emoji ou iniciais)</label><input id="avatarPessoa" name="avatar" maxlength="12" placeholder="Ex.: 🌙"></div>
+              <div class="memory-field"><label for="tipoPessoa">Tipo de perfil</label><select id="tipoPessoa" name="tipo">
+                <option value="proprietario">Proprietário</option><option value="conhecida">Pessoa conhecida</option><option value="visitante">Visitante</option>
+              </select></div>
+              <div class="memory-field"><label for="corPessoa">Cor favorita</label><input id="corPessoa" name="cor" maxlength="60"></div>
+              <div class="memory-field"><label for="estiloPessoa">Estilo de conversa</label><select id="estiloPessoa" name="estilo">
+                <option value="fofo">Fofo</option><option value="animado">Animado</option><option value="objetivo">Objetivo</option><option value="calmo">Calmo</option>
+              </select></div>
+              <div class="memory-field"><label for="preferenciasPessoa">Preferências individuais</label><textarea id="preferenciasPessoa" name="preferencias" maxlength="350"></textarea></div>
+              <button type="submit" class="memory-primary-button">Salvar perfil</button>
+            </form>
+          </section>
+          <section class="memory-panel">
+            <h2 id="tituloMemoriasPessoa">Memórias individuais</h2>
+            <p>Escolha um perfil para consultar as memórias. Perfis neste navegador são selecionados manualmente e não são contas com senha.</p>
+            <div id="listaMemoriasPessoa" class="pessoas-lista"></div>
+            <form id="formMemoriaPessoa" class="memory-form" hidden>
+              <div class="memory-field"><label for="textoMemoriaPessoa">Memória</label><textarea id="textoMemoriaPessoa" maxlength="4000" required></textarea></div>
+              <button type="submit" class="memory-primary-button" id="salvarMemoriaPessoa">Adicionar memória</button>
+              <button type="button" id="cancelarMemoriaPessoa" hidden>Cancelar edição</button>
+            </form>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

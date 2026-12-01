@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="../css/controle.css">
 
   <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/controle.js" defer></script>
 
 </head>
@@ -49,6 +50,7 @@
         <a class="menu-item" href="memoria.html">
           <span class="nav-icon">◇</span> Memória
         </a>
+        <a class="menu-item" href="pessoas.html"><span class="nav-icon">◉</span> Pessoas</a>
         <a class="menu-item" href="sensores.html">
           <span class="nav-icon">⌁</span> Sensores
         </a>
@@ -147,8 +149,8 @@
                             data-direcao="tras" aria-label="Trás">↓</button>
                   </div>
                   <p class="direction-help">
-                    Use W, A, S, D ou as setas do teclado.
-                    Solte para parar.
+                    Use WASD ou as setas. Combine duas direções para andar na diagonal.
+                    Solte as teclas ou pressione Espaço para parar.
                   </p>
                 </div>
               </div>
@@ -193,6 +195,18 @@
                   <span class="action-symbol">◡</span>
                   <strong>Feliz</strong>
                   <small>Expressão animada</small>
+                </button>
+                <button type="button" class="action-button" data-acao="bracos">
+                  <span class="action-symbol">↔</span>
+                  <strong>Mover braços</strong>
+                </button>
+                <button type="button" class="action-button" data-acao="cabeca">
+                  <span class="action-symbol">↶</span>
+                  <strong>Mover cabeça</strong>
+                </button>
+                <button type="button" class="action-button" data-acao="cumprimentar">
+                  <span class="action-symbol">✦</span>
+                  <strong>Cumprimentar</strong>
                 </button>
                 <button type="button" class="action-button"
                         data-acao="descansar">

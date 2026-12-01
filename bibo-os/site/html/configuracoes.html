@@ -17,8 +17,7 @@
 
   <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/bibou-preferencias.js" defer></script>
-  <script src="../js/configuracoes.js" defer></script>
-  <script src="../js/navegacao.js" defer></script>
+  <script src="../js/configuracao.js" defer></script>
 </head>
 
 <body class="config-premium">
@@ -39,6 +38,7 @@
         <div class="menu-label menu-label-second">SISTEMA</div>
 
         <a href="memoria.html" class="menu-item"><span class="nav-icon">◇</span> Memória</a>
+        <a class="menu-item" href="pessoas.html"><span class="nav-icon">◉</span> Pessoas</a>
         <a href="sensores.html" class="menu-item"><span class="nav-icon">⌁</span> Sensores</a>
         <a href="sensores.html#energia" class="menu-item"><span class="nav-icon">ϟ</span> Energia</a>
         <a href="configuracoes.html" class="menu-item ativo" aria-current="page"><span class="nav-icon">⚙</span> Configurações</a>
@@ -117,7 +117,7 @@
                 <h3 id="nomeDispositivo">BIBOU</h3>
                 <span id="statusConexao" class="cfg-status disconnected"
                       role="status" aria-live="polite">● Desconectado</span>
-                <p id="descricaoConexao">Nenhuma conexão demonstrativa ativa.</p>
+                <p id="descricaoConexao">Nenhuma sessão de diagnóstico ativa.</p>
               </div>
             </div>
 
@@ -138,8 +138,8 @@
             </div>
 
             <div class="config-notice">
-              <strong>Conexão demonstrativa</strong>
-              <p>A busca e o pareamento são simulados. Nenhuma rede Wi-Fi ou Bluetooth é acessada e nenhum robô físico é controlado.</p>
+              <strong>Conexão com o simulador</strong>
+              <p>A busca consulta a API Python local para confirmar a disponibilidade do ESP32 virtual.</p>
             </div>
           </section>
 

@@ -1,5 +1,9 @@
+import unicodedata
+
+
 def interpretar_comando(texto):
-    texto = texto.lower().strip()
+    texto = unicodedata.normalize("NFKD", texto.lower().strip(" .!?"))
+    texto = "".join(letra for letra in texto if not unicodedata.combining(letra))
 
     comandos = {
         "frente": {
@@ -59,4 +63,9 @@ def interpretar_comando(texto):
         }
     }
 
-    return comandos.get(texto)
+    for gesto in ("bracos", "cabeca", "cumprimentar"):
+        comandos[gesto] = {"sistema": "gestos", "acao": gesto}
+    for expressao in ("bravo", "assustado", "curioso", "sonolento", "neutro"):
+        comandos[expressao] = {"sistema": "rosto", "acao": expressao}
+    aliases = {"mover os bracos": "bracos", "mover a cabeca": "cabeca", "pare": "parar"}
+    return comandos.get(aliases.get(texto, texto))
