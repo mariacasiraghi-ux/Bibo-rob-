@@ -10,8 +10,6 @@ let expressaoAtual = "normal";
 let direcaoAtual = "centro";
 let piscando = false;
 
-let ultimaDirecaoServidor = 0;
-let direcaoServidor = null;
 let ultimaPiscadaServidor = null;
 
 const expressoes = [
@@ -85,54 +83,43 @@ async function publicarRosto(dados) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(dados)
         });
-        if (!resposta.ok) return;
+        if (!resposta.ok) throw new Error("Comando facial nao confirmado.");
         const estado = await resposta.json();
-        if (dados.piscar) ultimaPiscadaServidor = estado.piscada_id;
-        if (dados.direcao) {
-            direcaoServidor = estado.direcao;
-            ultimaDirecaoServidor = Date.now();
-        }
+        aplicarRosto(estado);
     } catch {
-        // Os controles continuam disponíveis como prévia local.
+        console.log("[BIBOU] Comando facial nao confirmado.");
     }
 }
 
 document.querySelectorAll("[data-expressao]").forEach(botao => {
     botao.addEventListener("click", () => {
         const expressao = botao.dataset.expressao;
-        mudarExpressao(expressao);
         publicarRosto({ expressao });
     });
 });
 document.querySelectorAll("[data-olhar]").forEach(botao => {
     botao.addEventListener("click", () => {
         const direcao = botao.dataset.olhar;
-        olhar(direcao);
         publicarRosto({ direcao });
     });
 });
 document.getElementById("piscarManual").addEventListener("click", () => {
-    piscar();
     publicarRosto({ piscar: true });
 });
 
-// Movimento automatico dos olhos
-function movimentarOlhos() {
-    // Prioriza comandos recentes do servidor
-    if (Date.now() - ultimaDirecaoServidor < 3000) {
-        return;
+function aplicarRosto(dados) {
+    mudarExpressao(dados.expressao);
+    olhar(dados.direcao);
+    if (Number.isInteger(dados.piscada_id)) {
+        if (ultimaPiscadaServidor !== null && ultimaPiscadaServidor !== dados.piscada_id) piscar();
+        ultimaPiscadaServidor = dados.piscada_id;
     }
-
-    const direcaoAleatoria =
-        direcoes[Math.floor(Math.random() * direcoes.length)];
-
-    olhar(direcaoAleatoria);
 }
 
 // Consultar o cerebro do BIBO
 async function consultarServidor() {
     try {
-        const resposta = await fetch(SERVIDOR);
+        const resposta = await fetch(SERVIDOR, { cache: "no-store" });
 
         if (!resposta.ok) {
             throw new Error("Servidor indisponivel");
@@ -140,23 +127,7 @@ async function consultarServidor() {
 
         const dados = await resposta.json();
 
-        if (expressoes.includes(dados.expressao)) {
-            mudarExpressao(dados.expressao);
-        }
-
-        if (
-            direcoes.includes(dados.direcao) &&
-            dados.direcao !== direcaoServidor
-        ) {
-            direcaoServidor = dados.direcao;
-            ultimaDirecaoServidor = Date.now();
-            olhar(dados.direcao);
-        }
-        if (Number.isInteger(dados.piscada_id)) {
-            if (ultimaPiscadaServidor !== null && ultimaPiscadaServidor !== dados.piscada_id) piscar();
-            ultimaPiscadaServidor = dados.piscada_id;
-        }
-
+        aplicarRosto(dados);
     } catch (erro) {
         console.log("[BIBO] Aguardando servidor...");
     }
@@ -164,9 +135,6 @@ async function consultarServidor() {
 
 // Piscar automaticamente
 setInterval(piscar, 4000);
-
-// Movimentar olhos automaticamente
-setInterval(movimentarOlhos, 2500);
 
 // Consultar servidor a cada segundo
 setInterval(consultarServidor, 1000);

@@ -16,7 +16,7 @@ SENSIVEL = re.compile(
     r"secret|login|conta bancaria|moro em|tenho \d+ anos)\b|@|https?://|\d{4,}"
 )
 DECLARACAO_PRIVADA = re.compile(
-    r"\b(?:minh[ao] (?:senha|cpf|rg|telefone|endereco|diagnostico|chave (?:pix|privada|de api)|token)|"
+    r"\b(?:(?:minha|meu) (?:senha|cpf|rg|telefone|endereco|diagnostico|chave (?:pix|privada|de api)|token)|"
     r"(?:api[_ -]?key|password|secret|token[_ -]?de[_ -]?acesso))\s*(?:e\s+|[:=]\s*)\S"
 )
 

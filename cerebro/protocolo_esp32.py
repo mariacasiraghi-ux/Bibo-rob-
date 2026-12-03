@@ -24,9 +24,7 @@ class ProtocoloESP32:
             "versao": ProtocoloESP32.VERSAO,
             "dispositivo": "BIBO",
             "tipo": "comando",
-            "sistema": sistema,
-            "acao": acao,
-            "parametros": parametros,
+            "comando": {"sistema": sistema, "acao": acao, "parametros": parametros},
             "timestamp": datetime.now(
                 timezone.utc
             ).isoformat()

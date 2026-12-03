@@ -52,8 +52,7 @@ class JoystickAPI(unittest.TestCase):
     def test_compatibilidade_botoes_sem_velocidade(self):
         self.assertEqual(self.enviar("esquerda").status_code, 200)
         self.assertEqual(self.rodas(), (-40, 40))
-        with patch.object(api.controlador, "atualizar_servidor"):
-            resposta = self.client.post("/api/controle/parar", json={"comando": "parar"})
+        resposta = self.client.post("/api/controle/parar", json={"comando": "parar"})
         self.assertEqual(resposta.status_code, 200)
         self.assertEqual(self.rodas(), (0, 0))
         self.assertEqual(self.enviar("esquerda", 2).status_code, 409)

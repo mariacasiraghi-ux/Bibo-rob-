@@ -87,6 +87,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const textosRecarga = {
       fora: "Fora da base",
       procurando: "Procurando base",
+      encaixando: "Encaixando na base",
       carregando: "Carregando",
       completa: "Carga completa"
     };
@@ -119,7 +120,7 @@ document.addEventListener("DOMContentLoaded", () => {
       "[data-estado-recarga]"
     ).forEach(elemento => {
       elemento.textContent =
-        textosRecarga[estado.recarga] ||
+        (estado.conexao === "conectado" && estado.falhaRecarga) || textosRecarga[estado.recarga] ||
         "Fora da base";
     });
 

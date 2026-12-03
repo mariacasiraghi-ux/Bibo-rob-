@@ -11,9 +11,11 @@
   const codigo = /\[\[bibou:([\w-]*)\]\]/g;
   const namespace = "http://www.w3.org/2000/svg";
 
-  function criar(id, decorativo = false) {
-    if (!ids.includes(id)) return null;
-    const expressao = olhos[variantes[id] || id];
+  function criar(id, decorativo = false, rosto = false) {
+    if (!rosto && !ids.includes(id)) return null;
+    const chave = id === "normal" ? "neutro" : (variantes[id] || id);
+    if (!Object.hasOwn(olhos, chave)) return null;
+    const expressao = olhos[chave];
     const svg = document.createElementNS(namespace, "svg");
     svg.setAttribute("viewBox", "35 35 250 175");
     svg.setAttribute("class", "bibou-emoji bibou-emoji-" + id);
@@ -34,8 +36,7 @@
     return svg;
   }
 
-  function renderizar(destino, texto) {
-    destino.replaceChildren();
+  function anexarEmojis(destino, texto) {
     let inicio = 0;
     for (const trecho of texto.matchAll(codigo)) {
       destino.append(texto.slice(inicio, trecho.index));
@@ -43,6 +44,32 @@
       inicio = trecho.index + trecho[0].length;
     }
     destino.append(texto.slice(inicio));
+  }
+
+  function renderizar(destino, texto, formatarResposta = false) {
+    destino.replaceChildren();
+    if (!formatarResposta) {
+      anexarEmojis(destino, texto);
+      return;
+    }
+    const marcas = /(\x60[^\x60\n]+\x60)|^([ \t]*)\*(?=[ \t])|(?<![\p{L}\p{N}\\*])\*\*(\S(?:[^*\n]*?\S)?)\*\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}\\*])\*(\S(?:[^*\n]*?\S)?)\*(?![\p{L}\p{N}*])/gmu;
+    let inicio = 0;
+    for (const trecho of texto.matchAll(marcas)) {
+      anexarEmojis(destino, texto.slice(inicio, trecho.index));
+      if (trecho[1]) {
+        const codigoInline = document.createElement("code");
+        codigoInline.textContent = trecho[1].slice(1, -1);
+        destino.append(codigoInline);
+      } else if (trecho[2] !== undefined) {
+        destino.append(trecho[2] + "\u2022");
+      } else {
+        const destaque = document.createElement(trecho[3] !== undefined ? "strong" : "em");
+        anexarEmojis(destaque, trecho[3] ?? trecho[4]);
+        destino.append(destaque);
+      }
+      inicio = trecho.index + trecho[0].length;
+    }
+    anexarEmojis(destino, texto.slice(inicio));
   }
 
   function conectar({ entrada, controle, botao, seletor, previa, ajustar }) {
@@ -92,6 +119,7 @@
 
   window.BibouEmojis = {
     renderizar,
+    criarRosto: id => criar(id, false, true),
     conectar,
     paraFala: texto => texto.replace(codigo, " ").replace(/\s+/g, " ").trim()
   };

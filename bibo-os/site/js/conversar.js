@@ -1,7 +1,7 @@
 
 /* ==========================================
    BIBOU OS — CONVERSAR PREMIUM
-   Chat demonstrativo
+   Chat do BIBOU
 ========================================== */
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -95,10 +95,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return window.BibouPreferencias.obterTudo();
   }
 
-  function personalidadeAtual() {
-    return preferencias().usuario.personalidade;
-  }
-
   function nomeRobo() {
     return preferencias().robo.nome || "BIBOU";
   }
@@ -157,7 +153,11 @@ document.addEventListener("DOMContentLoaded", () => {
     mensagens.scrollTop = mensagens.scrollHeight;
   }
 
-  function criarMensagem(autor, texto, hora) {
+  const rotulosOrigem = {
+    gemini: "Gemini", local: "Local", contingencia: "Contingência"
+  };
+
+  function criarMensagem(autor, texto, hora, origem) {
     const linha = document.createElement("div");
     linha.className = `chat-message ${autor}`;
 
@@ -173,11 +173,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const balao = document.createElement("div");
     balao.className = "message-bubble";
-    emojis.renderizar(balao, texto);
+    emojis.renderizar(balao, texto, autor === "bot");
 
     const horario = document.createElement("time");
     horario.className = "message-time";
-    horario.textContent = hora;
+    horario.textContent = origem && rotulosOrigem[origem] ? `${hora} · ${rotulosOrigem[origem]}` : hora;
 
     conteudo.appendChild(balao);
     conteudo.appendChild(horario);
@@ -220,18 +220,20 @@ document.addEventListener("DOMContentLoaded", () => {
       mostrarBoasVindas();
     } else {
       historico.forEach(item => {
-        criarMensagem(item.autor, item.texto, item.hora);
+        criarMensagem(item.autor, item.texto, item.hora, item.origem);
       });
     }
 
     rolarParaFim();
   }
 
-  function adicionarMensagem(autor, texto, pessoa = pessoaAtiva) {
+  function adicionarMensagem(autor, texto, pessoa = pessoaAtiva, origem, acoes) {
     const item = {
       autor,
       texto,
-      hora: formatarHora()
+      hora: formatarHora(),
+      ...(origem ? { origem } : {}),
+      ...(Array.isArray(acoes) ? { acoes } : {})
     };
 
     atualizarHistorico(pessoa, dados => [...dados, item]);
@@ -242,7 +244,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     historico = carregarHistorico();
-    criarMensagem(autor, texto, item.hora);
+    criarMensagem(autor, texto, item.hora, origem);
   }
 
   function mostrarDigitando() {
@@ -275,167 +277,6 @@ document.addEventListener("DOMContentLoaded", () => {
     $("digitando")?.remove();
   }
 
-  // RESPOSTAS DEMONSTRATIVAS
-
-  function normalizarTexto(texto) {
-    return texto
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[!?.,]/g, "")
-      .trim();
-  }
-
-  function escolherResposta(opcoes) {
-    return opcoes[Math.floor(Math.random() * opcoes.length)];
-  }
-
-  const falas = {
-    carinhoso: {
-      oi: [
-        "Oi! Que bom conversar com você. 💜",
-        "Olá! Estava pronto para uma boa conversa!"
-      ],
-      humor: [
-        "Estou muito bem! E você, como está se sentindo hoje?",
-        "Estou feliz por estar aqui conversando com você!"
-      ],
-      geral: [
-        "Adorei saber disso! Me conta um pouquinho mais.",
-        "Estou acompanhando! O que mais você gostaria de conversar?",
-        "Que interessante! Quero ouvir mais."
-      ]
-    },
-
-    divertido: {
-      oi: [
-        "Opa! Cheguei para animar o dia! ✨",
-        "Eba! Uma nova conversa começou!"
-      ],
-      humor: [
-        "Funcionando com 100% de vontade de conversar!",
-        "Muito bem! E preparado para uma boa diversão!"
-      ],
-      geral: [
-        "Essa conversa está ficando interessante!",
-        "Gostei! Qual vai ser o próximo assunto?",
-        "Opa, essa eu não esperava! Me conta mais."
-      ]
-    },
-
-    curioso: {
-      oi: [
-        "Olá! O que vamos descobrir hoje?",
-        "Oi! Estou cheio de curiosidade!"
-      ],
-      humor: [
-        "Estou ótimo! Qual é a novidade de hoje?",
-        "Tudo bem! Tem alguma coisa nova para me contar?"
-      ],
-      geral: [
-        "Interessante! Como você chegou a essa ideia?",
-        "Gostaria de saber mais sobre isso!",
-        "O que você acha que acontece depois?"
-      ]
-    },
-
-    tranquilo: {
-      oi: [
-        "Olá. É bom ter um momento para conversar.",
-        "Oi! Podemos conversar com calma."
-      ],
-      humor: [
-        "Estou bem, obrigado por perguntar. E você?",
-        "Tudo tranquilo por aqui."
-      ],
-      geral: [
-        "Entendi. Pode continuar, estou acompanhando.",
-        "Faz sentido. Gostaria de falar mais sobre isso?",
-        "Vamos conversar sobre isso com calma."
-      ]
-    }
-  };
-
-  function gerarResposta(mensagem) {
-    const texto = normalizarTexto(mensagem);
-    const personalidade = personalidadeAtual();
-    const estilo = falas[personalidade] || falas.carinhoso;
-    const nome = nomeRobo();
-
-    if (/^(oi|ola|e ai|opa|bom dia|boa tarde|boa noite)\b/.test(texto)) {
-      return escolherResposta(estilo.oi);
-    }
-
-    if (
-      texto.includes("como voce esta") ||
-      texto.includes("tudo bem")
-    ) {
-      return escolherResposta(estilo.humor);
-    }
-
-    if (
-      texto.includes("seu nome") ||
-      texto.includes("quem e voce")
-    ) {
-      return `Meu nome é ${nome}! Sou seu companheiro virtual no BIBOU OS.`;
-    }
-
-    if (
-      texto.includes("o que voce faz") ||
-      texto.includes("o que voce sabe fazer") ||
-      texto.includes("suas funcoes")
-    ) {
-      return "Nesta demonstração, posso conversar com respostas prontas. O BIBOU também tem telas para movimentos, expressões, memória, sensores e energia. A integração real virá depois!";
-    }
-
-    if (
-      texto.includes("dancar") ||
-      texto.includes("danca")
-    ) {
-      return "Eu adoro a ideia de dançar! Você pode experimentar meus movimentos na tela Controle. Por enquanto, tudo é virtual.";
-    }
-
-    if (
-      texto.includes("bateria") ||
-      texto.includes("carregar")
-    ) {
-      const estado = window.BibouEstado?.obter();
-
-      return estado
-        ? `Minha bateria demonstrativa está em ${estado.bateria}%. Você pode acompanhar a simulação em Sensores e Energia.`
-        : "Você pode acompanhar minha bateria virtual na tela Sensores e Energia.";
-    }
-
-    if (
-      texto.includes("personalidade")
-    ) {
-      const nomes = {
-        carinhoso: "Carinhoso",
-        divertido: "Divertido",
-        curioso: "Curioso",
-        tranquilo: "Tranquilo"
-      };
-
-      return `Minha personalidade atual é ${nomes[personalidade] || "Carinhoso"}. Você pode alterá-la na tela Memória.`;
-    }
-
-    if (
-      texto.includes("obrigad") ||
-      texto.includes("valeu")
-    ) {
-      return "Por nada! Foi bom ajudar. 💜";
-    }
-
-    if (
-      texto.includes("tchau") ||
-      texto.includes("ate logo")
-    ) {
-      return "Até logo! Tenha um ótimo dia!";
-    }
-
-    return escolherResposta(estilo.geral);
-  }
-
   // ENVIO DE MENSAGENS
 
   function ajustarAltura() {
@@ -445,21 +286,64 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   
-async function enviarTexto(texto) {
+let timerAvisoParada = null;
+function avisarParada(texto) {
+  const toast = $("toast");
+  if (!toast) return;
+  clearTimeout(timerAvisoParada);
+  toast.textContent = texto;
+  toast.classList.add("visivel");
+  timerAvisoParada = setTimeout(() => toast.classList.remove("visivel"), 3500);
+}
+
+async function tentarParada(mensagem, pessoa) {
+  try {
+    const resposta = await fetch(window.BibouEstado.url("conversar"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mensagem, somente_parada: true }),
+      signal: AbortSignal.timeout(4000)
+    });
+    const dados = await resposta.json();
+    if (!resposta.ok || !dados.comando) {
+      if (pessoa === pessoaAtiva && (respondendo || dados.codigo !== "aguardando_parada")) {
+        avisarParada(dados.erro || "Parada não confirmada.");
+      }
+      return;
+    }
+    adicionarMensagem("user", mensagem, pessoa);
+    adicionarMensagem("bot", dados.texto, pessoa, dados.origem,
+      dados.comando.sucesso ? dados.comando.acoes_confirmadas : undefined);
+    if (pessoa === pessoaAtiva && entrada.value.trim() === mensagem) {
+      entrada.value = "";
+      limparPreviaEmojis();
+      ajustarAltura();
+    }
+  } catch {
+    if (pessoa === pessoaAtiva) avisarParada("Não foi possível confirmar a parada.");
+  }
+}
+
+async function enviarTexto(texto, origemEntrada = "texto") {
   const mensagem = texto.trim();
 
-  if (!mensagem || respondendo) return;
+  if (!mensagem) return;
+  if (respondendo) {
+    await tentarParada(mensagem, pessoaAtiva);
+    return;
+  }
 
   const pessoa = pessoaAtiva;
   const perfil = pessoas.obter(pessoa);
-  const contexto = carregarHistorico(pessoa).slice(-12);
+  const contexto = carregarHistorico(pessoa);
+  const referencia = contexto.slice(-12).reverse().find(item => item.autor === "bot" && item.acoes)?.acoes;
   const memoria = window.BibouMemoria;
   if (memoria.declaracaoPrivada(texto)) {
     entrada.value = "";
     limparPreviaEmojis();
     ajustarAltura();
     const aviso = "Essa mensagem parece conter dados privados. Envie uma versão sem esses dados.";
-    criarMensagem("bot", aviso, formatarHora());
+    criarMensagem("bot", aviso, formatarHora(), "local");
     falarResposta(aviso, pessoa);
     return;
   }
@@ -480,9 +364,9 @@ async function enviarTexto(texto) {
   ajustarAltura();
   if (respostaMemoria !== null) {
     try {
-      adicionarMensagem("bot", respostaMemoria, pessoa);
+      adicionarMensagem("bot", respostaMemoria, pessoa, "local");
     } catch {
-      criarMensagem("bot", respostaMemoria, formatarHora());
+      criarMensagem("bot", respostaMemoria, formatarHora(), "local");
     }
     falarResposta(respostaMemoria, pessoa);
     entrada.focus();
@@ -490,8 +374,8 @@ async function enviarTexto(texto) {
   }
 
   respondendo = true;
-  enviar.disabled = true;
   mostrarDigitando();
+  const estilo = perfil?.estilo || (pessoa === pessoas.anterior ? preferencias().usuario.estilo : null);
 
   try {
     // Enviar mensagem ao cerebro Python
@@ -504,7 +388,10 @@ async function enviarTexto(texto) {
         },
         body: JSON.stringify({
           mensagem,
-          estilo: perfil?.estilo || (pessoa === pessoas.anterior ? preferencias().usuario.estilo : null) || "fofo",
+          origem_entrada: origemEntrada,
+          referencia_comando: referencia,
+          personalidade: preferencias().usuario.personalidade || "carinhoso",
+          estilo: ["fofo", "animado", "objetivo", "calmo"].includes(estilo) ? estilo : "fofo",
           aprendizado: perfil?.aprendizado === true,
           perfil: perfil ? { nome: perfil.nome, apelido: perfil.apelido, cor: perfil.cor,
             preferencias: perfil.preferencias,
@@ -512,10 +399,11 @@ async function enviarTexto(texto) {
             : pessoa === pessoas.visitante ? { nome: nomeVisitante } : {},
           memoria_geral: memoria.contextoGeral(),
           historico: contexto
-            .filter(item => ["user", "bot"].includes(item.autor))
+            .filter(item => ["user", "bot"].includes(item.autor) && item.origem !== "contingencia")
+            .slice(-12)
             .map(item => ({ role: item.autor === "user" ? "user" : "model", texto: item.texto.slice(0, 4000) }))
         }),
-        signal: AbortSignal.timeout(25000)
+        signal: AbortSignal.timeout(32000)
       }
     );
 
@@ -544,7 +432,11 @@ async function enviarTexto(texto) {
     esconderDigitando();
 
     const resposta = dados.texto || "Não consegui responder agora.";
-    adicionarMensagem("bot", resposta, pessoa);
+    const origensLocais = ["local", "estado_local", "raciocinio_local", "personalidade_local", "privacidade"];
+    const origem = origensLocais.includes(dados.origem) ? "local" : dados.origem;
+    adicionarMensagem("bot", resposta, pessoa, origem,
+      dados.comando?.sucesso ? dados.comando.acoes_confirmadas : undefined);
+    window.BibouEstado.consultar?.();
     falarResposta(resposta, pessoa);
 
   } catch (erro) {
@@ -554,8 +446,8 @@ async function enviarTexto(texto) {
 
     adicionarMensagem(
       "bot",
-      "Nao consegui me conectar ao meu cerebro Python. Verifique se o servidor esta ligado.",
-      pessoa
+      "Não consegui obter uma resposta do cérebro. Tente novamente.",
+      pessoa, "contingencia"
     );
 
   } finally {
@@ -616,7 +508,7 @@ async function enviarTexto(texto) {
   limpar.addEventListener("click", () => {
     if (respondendo) return;
     const confirmar = window.confirm(
-      "Deseja apagar o histórico demonstrativo desta conversa?"
+      "Deseja apagar o histórico desta conversa?"
     );
 
     if (!confirmar) return;
@@ -643,6 +535,52 @@ async function enviarTexto(texto) {
       renderizarHistorico();
     }
   });
+
+  function atualizarEstadoIA() {
+    const indicador = $("estadoIA");
+    if (!indicador) return;
+    const leitura = window.BibouEstado?.ultimaLeitura?.();
+    const rosto = $("rostoChat");
+    if (rosto && leitura?.expressao && rosto.dataset.expressao !== leitura.expressao) {
+      const desenho = emojis.criarRosto(leitura.expressao);
+      if (desenho) {
+        rosto.replaceChildren(desenho);
+        rosto.dataset.expressao = leitura.expressao;
+      }
+    }
+    const lema = $("lemaBibou");
+    if (lema && leitura?.lema) lema.textContent = leitura.lema;
+    const ia = leitura?.gemini;
+    const rotulos = {
+      disponivel: "Última resposta do Gemini recebida",
+      aguardando: "Gemini configurado",
+      pronto_para_tentar: "Gemini pronto para nova tentativa",
+      sem_configuracao: "IA local",
+      local: "IA local",
+      limite_atingido: "Gemini com limite de uso",
+      modelo_indisponivel: "Modelo Gemini indisponível",
+      acesso_recusado: "Acesso ao Gemini recusado",
+      solicitacao_recusada: "Gemini recusou a consulta",
+      sem_resposta: "Gemini sem resposta válida",
+      falha_conexao: "Falha de conexão com Gemini",
+      servico_indisponivel: "Gemini temporariamente indisponível"
+    };
+    if (ia?.configurado && window.navigator?.onLine === false) {
+      indicador.textContent = "Navegador offline";
+      return;
+    }
+    indicador.textContent = ia
+      ? (rotulos[ia.estado] || "Gemini em contingência") + (ia.espera_segundos > 0 ? ` (${ia.espera_segundos}s)` : "")
+      : "Cérebro indisponível";
+  }
+
+  window.addEventListener("bibou:estado", atualizarEstadoIA);
+  window.addEventListener("offline", atualizarEstadoIA);
+  window.addEventListener("online", () => {
+    atualizarEstadoIA();
+    window.BibouEstado?.consultar();
+  });
+  atualizarEstadoIA();
 
   // INICIAR
 
@@ -691,9 +629,10 @@ async function enviarTexto(texto) {
       if (respondendo) {
         entrada.value = texto;
         ajustarAltura();
+        tentarParada(texto, pessoaAtiva);
         return;
       }
-      enviarTexto(texto.slice(0, entrada.maxLength));
+      enviarTexto(texto.slice(0, entrada.maxLength), "microfone");
     }
   }) || cancelarEscuta;
 

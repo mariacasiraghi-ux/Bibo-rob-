@@ -138,3 +138,21 @@ test("edição, exclusão e resposta tardia respeitam o dono do perfil", () => {
   assert.equal(pessoas.obter(ana.id), undefined);
   assert.equal(pessoas.obter(bia.id).historico.length, 0);
 });
+
+test("reutiliza criadoras confirmadas antigas e preserva registros anteriores ao confirmar", () => {
+  const { memoria, pessoas, criar, armazenamento } = montar();
+  const gabi = criar("Gabi");
+  pessoas.editarMemoria(gabi.id, "Criadoras: candidato particular.");
+  const antes = armazenamento.get("bibou_memoria_geral_v1");
+  assert.equal(memoria.contextoGeral().some(item => item.includes("candidato particular")), false);
+  assert.equal(memoria.confirmarCriadoras("os nomes ainda nao foram informados"), false);
+  assert.equal(armazenamento.get("bibou_memoria_geral_v1"), antes);
+  assert.ok(memoria.salvarGeral("As criadoras do BIBOU s\u00e3o os nomes ficticios A e B."));
+  for (let i = 0; i < 25; i++) assert.ok(memoria.salvarGeral("Informacao " + i));
+  assert.equal(memoria.contextoGeral().length, 20);
+  assert.equal(memoria.contextoGeral().at(-1), "As criadoras do BIBOU s\u00e3o os nomes ficticios A e B.");
+  const registros = memoria.geral();
+  assert.ok(memoria.confirmarProposta({ chave: "criadoras", texto: "Criadoras: nomes ficticios C e D." }));
+  assert.deepEqual(memoria.geral().slice(0, -1), registros);
+  assert.equal(memoria.contextoGeral().at(-1), "Criadoras: nomes ficticios C e D.");
+});

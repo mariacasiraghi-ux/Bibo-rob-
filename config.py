@@ -14,7 +14,7 @@ MODELO_IA = "gpt-4.1-mini"
 MODELO_GEMINI = "gemini-3.5-flash-lite"
 
 # Limites de segurança e economia
-MAX_CARACTERES_PERGUNTA = 500
+MAX_CARACTERES_PERGUNTA = 2000
 MAX_TOKENS_RESPOSTA = 150
 
 # Tempo máximo de resposta

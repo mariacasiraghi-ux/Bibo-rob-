@@ -1,4 +1,6 @@
 
+from contextlib import nullcontext
+import os
 import sys
 import threading
 import uuid
@@ -15,9 +17,11 @@ for caminho in (str(PASTA_CEREBRO), str(RAIZ_PROJETO)):
         sys.path.remove(caminho)
     sys.path.insert(0, caminho)
 
-from config import MODO_IA, MODELO_GEMINI, PORTA_API, obter_chave_gemini
+from config import MAX_CARACTERES_PERGUNTA, PORTA_API, obter_chave_gemini
 from conversa import ConversaBibo, ESTILOS_CONVERSA
-from comandos import interpretar_comando
+from comandos import ACOES, interpretar_consulta_operacional, interpretar_intencao, referencia_valida
+from identidade import CAPACIDADES, LEMA, NOME, PERSONALIDADES, PERSONALIDADE_PADRAO, consulta_identidade
+from raciocinio import pedido_planejamento, pedido_reflexivo, refere_ao_robo
 from aprendizado import analisar, declaracao_privada
 from emojis import sem_emojis_bibou
 from controlador import ControladorBibo
@@ -44,12 +48,12 @@ CORS(
 # Inicializar o cerebro
 bibo = ConversaBibo()
 controlador = ControladorBibo()
-controle_lock = threading.RLock()
+controle_lock = controlador.esp32.estado_lock
 sessao_controle_ativa = None
 geracao_controle = 0
 sequencia_controle = 0
+ciclo_sessao = None
 DIRECOES_PERMITIDAS = ESP32Virtual.MOVIMENTOS_VALIDOS
-rosto = {"direcao": "centro", "piscada_id": 0}
 conversa_lock = threading.Lock()
 PASTA_INTERFACE = RAIZ_PROJETO / "bibo-os"
 
@@ -81,18 +85,18 @@ def status():
         estado = controlador.esp32.consultar_estado()
         gerenciador = controlador.seguranca.gerenciador
         leituras = estado["leituras"]
+        ia = bibo.inteligencia.ia_gemini
         return jsonify({
             "online": True,
-            "nome": "BIBO",
+            "nome": NOME,
+            "lema": LEMA,
             "sistema": "Cerebro Python",
-            "gemini": {
-                "configurado": MODO_IA == "gemini" and bool(obter_chave_gemini()),
-                "modelo": MODELO_GEMINI
+            "gemini": ia.estado(bool(obter_chave_gemini())) if ia else {
+                "configurado": False, "modelo": None, "estado": "local", "espera_segundos": 0
             },
             **controlador.comunicacao.verificar_conexao(),
             **estado,
-            "analise": gerenciador.analisador.analisar(leituras),
-            "energia": gerenciador.monitor_bateria.verificar(**leituras["bateria"])
+            "analise": gerenciador.analisador.analisar(leituras)
         })
 
 
@@ -103,10 +107,10 @@ def energia():
         return jsonify({"erro": "Comando de energia invalido."}), 400
     with controle_lock:
         resultado = controlador.enviar_comando(
-            {"sistema": "energia", "acao": dados["comando"]}, sincronizar_estado=False
+            {"sistema": "energia", "acao": dados["comando"]}
         )
         if not resultado["sucesso"]:
-            return jsonify({"erro": resultado["mensagem"]}), 409
+            return jsonify({"erro": resultado["mensagem"]}), 502 if resultado.get("falha") else 409
         invalidar_sessao()
         return status()
 
@@ -133,8 +137,10 @@ def ajustar_sensores():
         controlador.esp32.ajustar_sensores(dados)
         seguro = controlador.seguranca.gerenciador.consultar()["analise"]["seguro_para_mover"]
         if not seguro and controlador.estado == "MOVIMENTANDO":
-            controlador.enviar_comando({"sistema": "motores", "acao": "parar"}, sincronizar_estado=False)
+            parada = controlador.enviar_comando({"sistema": "motores", "acao": "parar"})
             invalidar_sessao()
+            if not parada["sucesso"]:
+                return jsonify({"erro": parada["mensagem"]}), 502
         if "motor" in dados:
             if sessao_controle_ativa is not None and controlador.estado in ("MOVIMENTANDO", "GESTICULANDO"):
                 return jsonify({"erro": "Solte o controle ativo antes de testar os motores."}), 409
@@ -143,9 +149,9 @@ def ajustar_sensores():
                 "sistema": "motores",
                 "acao": "frente" if velocidade else "parar",
                 "parametros": {"velocidade": velocidade}
-            }, sincronizar_estado=False)
+            })
             if not resultado["sucesso"]:
-                return jsonify({"erro": resultado["mensagem"]}), 409
+                return jsonify({"erro": resultado["mensagem"]}), 502 if resultado.get("falha") else 409
         return status()
 
 
@@ -165,7 +171,7 @@ def conversar():
             "erro": "A mensagem precisa ser um texto."
         }), 400
 
-    if len(mensagem) > 2000:
+    if len(mensagem) > MAX_CARACTERES_PERGUNTA:
         return jsonify({
             "erro": "Mensagem muito longa."
         }), 400
@@ -175,6 +181,24 @@ def conversar():
             "texto": "Essa mensagem parece conter dados privados. Envie uma versão sem esses dados.",
             "expressao": "calmo", "origem": "privacidade"
         })
+
+    texto_comando = sem_emojis_bibou(mensagem)
+    consulta_operacional = interpretar_consulta_operacional(texto_comando)
+    reflexivo = not consulta_operacional and pedido_reflexivo(texto_comando)
+    identidade = consulta_identidade(texto_comando)
+    if consulta_operacional or identidade == "capacidades":
+        tipo, acoes = consulta_operacional or identidade, []
+    elif reflexivo or identidade:
+        tipo, acoes = "conversa", []
+    else:
+        tipo, acoes = interpretar_intencao(texto_comando, dados.get("referencia_comando"))
+    if (tipo, acoes) == ("executar", ["parar"]):
+        return jsonify(executar_acoes(["parar"], "local"))
+    if dados.get("somente_parada") is True:
+        return jsonify({
+            "erro": "Há uma resposta em andamento. Para interromper o movimento, envie Pare.",
+            "codigo": "aguardando_parada"
+        }), 409
 
     historico = dados.get("historico")
     perfil = dados.get("perfil")
@@ -197,6 +221,12 @@ def conversar():
         return jsonify({"erro": "Perfil invalido."}), 400
     if perfil is not None and historico is None:
         return jsonify({"erro": "Envie o historico do perfil."}), 400
+    origem_entrada = dados.get("origem_entrada", "texto")
+    if origem_entrada not in ("texto", "microfone"):
+        return jsonify({"erro": "Origem de entrada invalida."}), 400
+    personalidade = dados.get("personalidade", PERSONALIDADE_PADRAO)
+    if not isinstance(personalidade, str) or personalidade not in PERSONALIDADES:
+        return jsonify({"erro": "Personalidade invalida."}), 400
     estilo = dados.get("estilo", "fofo")
     if not isinstance(estilo, str) or estilo not in ESTILOS_CONVERSA:
         return jsonify({"erro": "Estilo de conversa invalido."}), 400
@@ -209,38 +239,214 @@ def conversar():
     ):
         return jsonify({"erro": "Historico invalido."}), 400
     if historico is not None:
-        historico = [item for item in historico if not declaracao_privada(item["texto"])]
+        historico = [item for item in historico if not declaracao_privada(item["texto"])
+                     and not (item["role"] == "model" and item.get("origem") == "contingencia")]
 
-    comando = interpretar_comando(sem_emojis_bibou(mensagem))
-    if comando:
-        with controle_lock:
-            if comando["sistema"] in ("motores", "gestos", "bracos", "corpo", "energia"):
-                invalidar_sessao()
-            resultado = controlador.enviar_comando(comando, sincronizar_estado=False)
-            expressao = controlador.esp32.consultar_estado()["expressao"]
-        return jsonify({
-            "texto": "Comando executado no simulador!" if resultado["sucesso"]
-            else resultado["mensagem"],
-            "expressao": expressao,
-            "comando": resultado
-        })
+    origem_interpretacao = "local"
+    geracao_consulta = None
+    if tipo == "complexo":
+        ia = bibo.inteligencia.ia_gemini
+        if ia and os.getenv("BIBOU_GEMINI_COMANDOS", "").strip() == "1":
+            with controle_lock:
+                geracao_consulta = geracao_controle, controlador.esp32.ciclo_movimento
+            catalogo = [acao for acao, comando in ACOES.items()
+                        if comando["sistema"] in ("gestos", "rosto")]
+            proposta = ia.interpretar_acoes(texto_comando, catalogo)
+            if referencia_valida(proposta) and all(acao in catalogo for acao in proposta):
+                tipo, acoes, origem_interpretacao = "executar", proposta, "gemini"
+    if tipo == "executar":
+        return jsonify(executar_acoes(acoes, origem_interpretacao, geracao_consulta))
+    if tipo != "conversa":
+        return jsonify(responder_intencao_local(tipo))
 
-    with conversa_lock:
+    # Filtrar apenas o contexto enviado, sem alterar as lembrancas salvas.
+    memoria_geral = [item for item in memoria_geral if not declaracao_privada(item)]
+    if perfil is not None:
+        perfil = {campo: valor for campo, valor in perfil.items()
+                  if campo != "memorias" and not declaracao_privada(valor)}
+        if "memorias" in dados["perfil"]:
+            perfil["memorias"] = [item for item in dados["perfil"]["memorias"]
+                                  if not declaracao_privada(item)]
+
+    with conversa_lock if historico is None else nullcontext():
         descoberta = analisar(mensagem)
         fatos = descoberta["fatos"] if aprender else []
+        observacao = (estado_para_raciocinio()
+                      if refere_ao_robo(texto_comando) or pedido_planejamento(texto_comando) else None)
         resposta = bibo.responder(mensagem, historico=historico, estilo=estilo, perfil=perfil,
-                                  memoria_geral=memoria_geral, fatos=fatos)
+                                  memoria_geral=memoria_geral, fatos=fatos, estado=observacao,
+                                  tom_personalidade=personalidade, origem_entrada=origem_entrada)
         if fatos:
             resposta.setdefault("aprendizado", fatos)
         if descoberta["propostas"]:
             resposta["propostas_memoria"] = descoberta["propostas"]
         expressao = resposta.get("expressao")
-        if expressao in ESP32Virtual.EXPRESSOES:
+        if not reflexivo and resposta.get("origem") != "raciocinio_local" and expressao in ESP32Virtual.EXPRESSOES:
             with controle_lock:
-                controlador.enviar_comando(
-                    {"sistema": "rosto", "acao": expressao}, sincronizar_estado=False
-                )
+                controlador.enviar_comando({
+                    "sistema": "rosto", "acao": expressao, "parametros": {"origem": "conversa"}
+                })
+                resposta["expressao"] = controlador.esp32.consultar_estado()["expressao"]
     return jsonify(resposta)
+
+
+def estado_para_raciocinio():
+    try:
+        with controle_lock:
+            conexao = controlador.comunicacao.verificar_conexao()
+            if conexao["modo"] != "virtual" or conexao["conectado"] is not True:
+                return None
+            simulador = controlador.esp32
+            estado = simulador.consultar_estado()
+            leituras = estado["leituras"]
+            nivel = leituras["bateria"]["nivel"]
+            if type(nivel) is not int or not 0 <= nivel <= 100:
+                return None
+            analise = controlador.seguranca.gerenciador.analisador.analisar(leituras)
+            return {
+                "bateria": nivel, "recarga": estado["recarga"], "estado": estado["estado"],
+                "seguro": analise["seguro_para_mover"],
+                "obstaculo": "Obstaculo proximo" in analise["alertas"],
+                "limite_baixo": simulador.monitor_bateria.limite_baixo,
+                "limite_critico": simulador.monitor_bateria.limite_critico
+            }
+    except Exception as erro:
+        print("[BIBOU] Estado para raciocinio indisponivel:", type(erro).__name__)
+        return None
+
+
+def responder_intencao_local(tipo):
+    avisos = {
+        "negado": "Entendi. Esse pedido ficou sem execução. Se quiser interromper algo em andamento, diga pare.",
+        "referencia": "Qual ação você quer que eu repita? Diga o comando novamente.",
+        "ambiguo": "Qual ação você quer que eu faça? Por exemplo, virar à direita ou acenar.",
+        "complexo": "Pode descrever os passos? Por exemplo, dance e depois acene."
+    }
+    if tipo in avisos:
+        return {"texto": avisos[tipo], "expressao": controlador.esp32.expressao, "origem": "local"}
+
+    resposta = {"expressao": "calmo", "origem": "estado_local"}
+    try:
+        with controle_lock:
+            conexao = controlador.comunicacao.verificar_conexao()
+            if conexao["modo"] != "virtual" or type(conexao["conectado"]) is not bool:
+                raise ValueError("Estado de conexao invalido")
+            if tipo == "conexao":
+                texto = ("Estou conectado ao ESP32 virtual." if conexao["conectado"]
+                         else "O ESP32 virtual está desconectado.")
+            elif tipo == "internet":
+                texto = "A conexão com o ESP32 virtual não informa se a internet está disponível."
+            elif not conexao["conectado"]:
+                texto = "O ESP32 virtual está desconectado. Não consigo confirmar essa informação agora."
+            else:
+                estado = controlador.esp32.consultar_estado()
+                resposta["expressao"] = estado["expressao"]
+                texto = descrever_estado_virtual(tipo, estado)
+    except Exception as erro:
+        print("[BIBOU] Leitura do estado virtual indisponivel:", type(erro).__name__)
+        texto = "Não consegui confirmar essa informação no ESP32 virtual agora."
+    return {**resposta, "texto": texto}
+
+
+def descrever_estado_virtual(tipo, estado):
+    if tipo == "estado":
+        operacional = estado["estado"]
+        if not isinstance(operacional, str) or not operacional:
+            raise ValueError("Estado operacional ausente")
+        return f"Estado atual: {operacional}."
+
+    leituras = estado["leituras"]
+    if tipo in ("bateria", "recarga"):
+        nivel = leituras["bateria"]["nivel"]
+        if type(nivel) is not int or not 0 <= nivel <= 100:
+            raise ValueError("Nivel de bateria invalido")
+        if tipo == "bateria":
+            return f"Minha bateria virtual está em {nivel}%."
+
+        etapa = {
+            "procurando": "Estou procurando a base virtual.",
+            "encaixando": "Estou encaixando na base virtual.",
+            "carregando": "Estou recarregando na base virtual.",
+            "completa": "A recarga virtual foi concluída."
+        }.get(estado["recarga"])
+        if etapa is None:
+            if estado["recarga"] != "fora":
+                raise ValueError("Estado de recarga desconhecido")
+            energia = estado["energia"]["estado"]
+            etapa = {
+                "NORMAL": "Estou fora da base e não preciso recarregar agora.",
+                "BAIXO": "Minha carga está baixa e preciso recarregar.",
+                "CRITICO": "Minha bateria está crítica e preciso recarregar."
+            }[energia]
+            if estado.get("falha_recarga"):
+                etapa += f" Falha na recarga: {estado['falha_recarga']}"
+        return f"Minha bateria virtual está em {nivel}%. {etapa}"
+
+    analise = controlador.seguranca.gerenciador.analisador.analisar(leituras)
+    if tipo == "sensores":
+        distancias = leituras["distancias"]
+        movimento = leituras["movimento"]
+        frente, esquerda, direita = (distancias[chave] for chave in ("frente", "esquerda", "direita"))
+        inclinacao, velocidade = movimento["inclinacao"], movimento["velocidade"]
+        if (any(type(d) is not int or not 0 <= d <= 400 for d in (frente, esquerda, direita))
+            or type(inclinacao) is not int or not -30 <= inclinacao <= 30
+            or type(velocidade) is not int or not 0 <= velocidade <= 100):
+            raise ValueError("Leitura de sensor invalida")
+        obstaculo = ("Detectei um obstáculo próximo." if "Obstaculo proximo" in analise["alertas"]
+                     else "Os sensores virtuais não indicam obstáculo próximo.")
+        return (
+            f"Distâncias virtuais: {frente} cm à frente, {esquerda} cm à esquerda e {direita} cm à direita. "
+            f"Inclinação: {inclinacao}°. Velocidade: {velocidade}%. {obstaculo}"
+        )
+
+    restricao = ""
+    if estado["recarga"] != "fora":
+        restricao = " O movimento está bloqueado enquanto estou indo para a base ou conectado a ela."
+    elif estado["energia"]["estado"] == "CRITICO":
+        restricao = " O movimento está bloqueado por bateria crítica."
+    elif not analise["seguro_para_mover"]:
+        restricao = " A locomoção está bloqueada pelas leituras dos sensores."
+    return CAPACIDADES + restricao
+
+
+def executar_acoes(acoes, interpretacao, geracao_consulta=None):
+    esp32 = controlador.esp32
+    confirmadas = []
+    erro = None
+    resultado = None
+    with controle_lock:
+        if geracao_consulta is not None and geracao_consulta != (geracao_controle, esp32.ciclo_movimento):
+            erro = "O controle mudou enquanto o pedido era interpretado. Envie o comando novamente."
+        elif len(acoes) > 1 and "retornar_base" in acoes[:-1]:
+            erro = "Coloque o retorno à base como último passo da sequência."
+        else:
+            if len(acoes) > 1 or ACOES[acoes[0]]["sistema"] in ("motores", "gestos", "energia"):
+                invalidar_sessao()
+            geracao = geracao_controle
+            for acao in acoes:
+                comando = ACOES[acao]
+                resultado = controlador.enviar_comando(comando)
+                if not resultado["sucesso"]:
+                    erro = resultado["mensagem"]
+                    break
+                ciclo = esp32.ciclo_movimento
+                if len(acoes) > 1 and not esp32.aguardar_acao(
+                    comando, lambda: geracao != geracao_controle or ciclo != esp32.ciclo_movimento
+                ):
+                    erro = "Sequência interrompida antes de confirmar o fim da ação."
+                    break
+                confirmadas.append(acao)
+        expressao = esp32.consultar_estado()["expressao"]
+    if erro:
+        resposta = {"sucesso": False, "mensagem": erro, "acoes_confirmadas": confirmadas}
+    else:
+        resposta = {**resultado, "acoes_confirmadas": confirmadas}
+    return {
+        "texto": erro or ("Comandos confirmados pelo simulador." if len(acoes) > 1
+                         else "Comando confirmado pelo simulador."),
+        "expressao": expressao, "origem": "contingencia" if erro else "local",
+        "interpretacao": interpretacao, "comando": resposta
+    }
 
 
 @app.post("/api/memoria/analisar")
@@ -284,19 +490,18 @@ def estado_rosto():
                 return jsonify({"erro": "Dados faciais invalidos."}), 400
             if controlador.comunicacao.modo != "virtual":
                 return jsonify({"erro": "Simulador indisponivel."}), 503
-            if "expressao" in dados:
-                resultado = controlador.enviar_comando(
-                    {"sistema": "rosto", "acao": dados["expressao"]},
-                    sincronizar_estado=False
-                )
-                if not resultado["sucesso"]:
-                    return jsonify({"erro": resultado["mensagem"]}), 502
-            if "direcao" in dados:
-                rosto["direcao"] = dados["direcao"]
-            if dados.get("piscar"):
-                rosto["piscada_id"] += 1
+            resultado = controlador.enviar_comando({
+                "sistema": "rosto", "acao": dados.get("expressao", "atualizar"),
+                "parametros": {campo: dados[campo] for campo in ("direcao", "piscar") if campo in dados}
+            })
+            if not resultado["sucesso"]:
+                return jsonify({"erro": resultado["mensagem"]}), 502
         estado = controlador.esp32.consultar_estado()
-        return jsonify({**rosto, "expressao": estado["expressao"], "status": estado["estado"]})
+        return jsonify({
+            "expressao": estado["expressao"], "status": estado["estado"],
+            "direcao": estado["direcao"], "piscada_id": estado["piscada_id"]
+        })
+
 
 @app.route("/api/controle/parar", methods=["POST"])
 def parar():
@@ -336,8 +541,7 @@ def parar():
 
         try:
             resultado = controlador.enviar_comando(
-                {"sistema": "motores", "acao": "parar"},
-                sincronizar_estado=legado
+                {"sistema": "motores", "acao": "parar"}
             )
         except Exception as erro:
             print("[API] Falha ao parar no ESP32 virtual:", type(erro).__name__)
@@ -374,13 +578,12 @@ def iniciar_sessao_controle():
     if controlador.comunicacao.modo != "virtual" or not controlador.comunicacao.conectado:
         return jsonify({"erro": "Somente o ESP32 virtual esta habilitado."}), 503
 
-    global sessao_controle_ativa, geracao_controle, sequencia_controle
+    global sessao_controle_ativa, geracao_controle, sequencia_controle, ciclo_sessao
     with controle_lock:
-        if sessao_controle_ativa is not None or controlador.estado in ("MOVIMENTANDO", "GESTICULANDO"):
+        if controlador.estado in ("MOVIMENTANDO", "GESTICULANDO"):
             try:
                 parada = controlador.enviar_comando(
-                    {"sistema": "motores", "acao": "parar"},
-                    sincronizar_estado=False
+                    {"sistema": "motores", "acao": "parar"}
                 )
             except Exception as erro:
                 print("[API] Falha ao preparar nova sessao:", type(erro).__name__)
@@ -390,6 +593,7 @@ def iniciar_sessao_controle():
 
         geracao_controle += 1
         sessao_controle_ativa = sessao
+        ciclo_sessao = controlador.esp32.ciclo_movimento
         sequencia_controle = 0
         return jsonify({"sucesso": True, "sessao": sessao, "geracao": geracao_controle})
 
@@ -434,11 +638,13 @@ def movimento():
         if dados["sequencia"] <= sequencia_controle:
             return jsonify({"erro": "Comando antigo ou fora de ordem."}), 409
 
+        if ciclo_sessao != controlador.esp32.ciclo_movimento:
+            return jsonify({"erro": "Controle interrompido pela autonomia de energia."}), 409
+
         sequencia_controle = dados["sequencia"]
         try:
             resultado = controlador.enviar_comando(
-                comando_motor,
-                sincronizar_estado=False
+                comando_motor
             )
         except Exception as erro:
             print("[API] Falha no movimento virtual:", type(erro).__name__)
@@ -449,7 +655,7 @@ def movimento():
                 "erro": (resultado or {}).get(
                     "mensagem", "Movimento nao confirmado pelo simulador."
                 ) if isinstance(resultado, dict) else "Movimento nao confirmado pelo simulador."
-            }), 502
+            }), 502 if not isinstance(resultado, dict) or resultado.get("falha") else 409
 
         resposta = {"sucesso": True, "estado": resultado["estado"]}
         if gesto:

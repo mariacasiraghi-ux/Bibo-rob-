@@ -80,3 +80,21 @@ test("síntese remove códigos em respostas mistas ou compostas só de emojis", 
   assert.equal(emojis.paraFala("Oi [[bibou:feliz]] BIBOU! [[bibou:rindo]]"), "Oi BIBOU!");
   assert.equal(emojis.paraFala("[[bibou:neutro]][[bibou:desconhecido]]"), "");
 });
+
+test("formata asteriscos do bot com DOM seguro e preserva multiplicacao e emojis", () => {
+  const emojis = montar();
+  const bot = elemento("div");
+  emojis.renderizar(bot, "**Conclusao [[bibou:feliz]]** e *hipotese*.\n* 2 * 3\n" +
+    "`**literal**` e **<img src=x>**", true);
+  const destaques = bot.children.filter(filho => filho.tag === "strong");
+  assert.equal(destaques.length, 2);
+  assert.ok(destaques[0].children.some(filho => filho.tag === "svg"));
+  assert.ok(destaques[1].children.includes("<img src=x>"));
+  assert.deepEqual(bot.children.find(filho => filho.tag === "em").children, ["hipotese"]);
+  assert.equal(bot.children.find(filho => filho.tag === "code").textContent, "**literal**");
+  assert.ok(bot.children.join("").includes("\u2022 2 * 3"));
+
+  const usuario = elemento("div");
+  emojis.renderizar(usuario, "**texto do usuario**");
+  assert.ok(usuario.children.includes("**texto do usuario**"));
+});

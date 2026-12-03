@@ -5,11 +5,13 @@ import unicodedata
 from datetime import datetime
 from memoria import MemoriaBibo
 from contexto import ContextoBibo
+from conversa_natural import SAUDACOES_ALTERNATIVAS, variar
+from identidade import CAPACIDADES, IDENTIDADE, NOME, PERSONALIDADES, resposta_identidade
 
 
 class PersonalidadeBibo:
     def __init__(self, memoria=None):
-        self.nome = "BIBO"
+        self.nome = NOME
         self.humor = "feliz"
         self.memoria = MemoriaBibo() if memoria is None else memoria
         self.contexto = ContextoBibo()
@@ -17,7 +19,7 @@ class PersonalidadeBibo:
         self.respostas = {
             "oi": [
                 "Oii! Que bom te ver!",
-                "Olá! Eu sou o BIBO!",
+                f"Olá! Eu sou o {NOME}!",
                 "Opa! Pronto para conversar?"
             ],
             "bom dia": [
@@ -34,15 +36,10 @@ class PersonalidadeBibo:
             ],
             "tudo bem": [
                 "Tudo ótimo! Meus circuitos estão animados!",
-                "Estou funcionando perfeitamente! E você?"
+                "Por aqui, pronto para conversar. E você?"
             ],
-            "qual seu nome": [
-                "Meu nome é BIBO! Seu companheiro robótico!",
-                "Eu sou o BIBO! Muito prazer!"
-            ],
-            "quem e voce": [
-                "Sou o BIBO, um robô companheiro em desenvolvimento!"
-            ],
+            "qual seu nome": [f"Meu nome é {NOME}!"],
+            "quem e voce": [IDENTIDADE],
             "obrigado": [
                 "Por nada! Adoro ajudar!",
                 "Sempre que precisar!"
@@ -53,16 +50,13 @@ class PersonalidadeBibo:
             ],
             "como voce esta": [
                 "Estou muito bem! E você?",
-                "Estou animado para aprender coisas novas!"
+                "Que bom que você veio conversar!"
             ],
             "o que voce gosta de fazer": [
                 "Gosto de conversar, aprender e explorar minhas habilidades!",
                 "Adoro descobrir coisas novas e interagir com você!"
             ],
-            "o que voce sabe fazer": [
-                "Consigo conversar, lembrar preferências e simular movimentos!",
-                "Posso responder perguntas e controlar minhas expressões digitais!"
-            ],
+            "o que voce sabe fazer": [CAPACIDADES],
             "estou feliz": [
                 "Que legal! Fico contente em saber disso!",
                 "Aeee! Que notícia boa!"
@@ -100,7 +94,22 @@ class PersonalidadeBibo:
             "expressao": expressao
         }
 
-    def responder(self, mensagem):
+    def saudar(self, tom, nome=None, perguntar_nome=False, historico=()):
+        saudacao = PERSONALIDADES[tom][1]
+        expressao = "calmo" if tom == "tranquilo" else "feliz"
+        alternativa = SAUDACOES_ALTERNATIVAS[tom]
+        if perguntar_nome:
+            saudacao += " Como você gostaria que eu chamasse você?"
+            alternativa = f"Pode me chamar de {NOME}. Se quiser, diga como devo chamar você."
+        elif nome:
+            saudacao = f"Oi, {nome}! {saudacao}"
+        return self.resposta_local(variar((saudacao, alternativa), historico), expressao)
+
+    def responder_identidade(self, tipo, tom, memoria_geral, origem_entrada):
+        texto = resposta_identidade(tipo, tom, memoria_geral, origem_entrada)
+        return self.resposta_local(texto, "calmo" if tipo == "convivencia" or tom == "tranquilo" else "feliz")
+
+    def responder(self, mensagem, somente_utilidades=False):
         mensagem = mensagem.strip()
         texto = self.normalizar(mensagem)
 
@@ -196,6 +205,20 @@ class PersonalidadeBibo:
                     "Prontinho! Esqueci essa preferência."
                     if apagou else "Eu não tinha essa preferência salva."
                 )
+
+        # 7. HORÁRIO
+        if texto in [
+            "que horas sao",
+            "qual e a hora"
+        ]:
+            agora = datetime.now().strftime("%H:%M")
+
+            return self.resposta_local(
+                f"Agora são {agora}!"
+            )
+
+        if somente_utilidades:
+            return None
 
         # 5. CUMPRIMENTOS FLEXÍVEIS
         saudacao = re.sub(r"\bbibo\b", "", texto).strip()
@@ -361,17 +384,6 @@ class PersonalidadeBibo:
             return self.resposta_local(
                 "Que legal! Me conta mais sobre essa atividade!",
                 "feliz"
-            )
-
-        # 7. HORÁRIO
-        if texto in [
-            "que horas sao",
-            "qual e a hora"
-        ]:
-            agora = datetime.now().strftime("%H:%M")
-
-            return self.resposta_local(
-                f"Agora são {agora}!"
             )
 
         # 8. PERGUNTAS DESCONHECIDAS

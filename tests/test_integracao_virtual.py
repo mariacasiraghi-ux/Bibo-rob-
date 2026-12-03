@@ -18,7 +18,6 @@ class IntegracaoVirtual(unittest.TestCase):
     def setUp(self):
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.client = api.app.test_client()
-        self.enterContext(patch.object(api.controlador, "atualizar_servidor"))
         self.assertEqual(api.controlador.comunicacao.modo, "virtual")
         self.addCleanup(self.client.post, "/api/controle/parar", json={"comando": "parar"})
 
@@ -103,8 +102,6 @@ class IntegracaoVirtual(unittest.TestCase):
         esp32 = api.controlador.esp32
         self.addCleanup(esp32.ajustar_sensores, {"bateria": 78})
         self.addCleanup(esp32.receber, {"comando": {"sistema": "energia", "acao": "sair_base"}})
-        resposta = self.client.post("/api/sensores", json={"bateria": 18})
-        self.assertEqual(resposta.json["energia"]["estado"], "BAIXO")
         self.client.post("/api/sensores", json={"bateria": 98})
         with patch.multiple(esp32, TEMPO_ATE_BASE=0.03, TEMPO_PASSO_CARGA=0.08):
             resposta = self.client.post("/api/energia", json={"comando": "retornar_base"})

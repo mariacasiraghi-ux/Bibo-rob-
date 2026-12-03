@@ -67,6 +67,28 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("cancelarMemoriaGeral").addEventListener("click", limpar);
 
+  $("confirmarCriadoras").addEventListener("click", () => {
+    const registro = texto.value.trim();
+    if (!registro || /^criadoras\s*:\s*$/i.test(registro)) {
+      aviso.textContent = "Digite os nomes confirmados no campo de informa\u00e7\u00e3o geral.";
+      texto.value = "Criadoras: ";
+      texto.focus();
+      return;
+    }
+    if (!window.confirm("Confirmar as criadoras para todos os perfis? As mem\u00f3rias anteriores ser\u00e3o preservadas.")) return;
+    try {
+      if (!memoria.confirmarCriadoras(registro)) {
+        aviso.textContent = "Informe os nomes confirmados, sem dados privados.";
+        return;
+      }
+      limpar();
+      renderizar();
+      aviso.textContent = "Criadoras confirmadas na mem\u00f3ria geral.";
+    } catch {
+      aviso.textContent = "N\u00e3o foi poss\u00edvel confirmar a grava\u00e7\u00e3o.";
+    }
+  });
+
   const anteriores = memoria.fontesAnteriores();
   for (const [indice, item] of anteriores.entries()) {
     const rotulo = document.createElement("label");

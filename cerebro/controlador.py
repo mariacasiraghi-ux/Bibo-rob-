@@ -1,9 +1,6 @@
 from seguranca_movimentos import SegurancaMovimentos
-import json
 import sys
 from pathlib import Path
-from urllib.request import Request, urlopen
-from urllib.error import URLError
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
@@ -23,27 +20,15 @@ class ControladorBibo:
         # Estado derivado do simulador para refletir também o watchdog.
         return self.esp32.estado
 
+    def enviar_comando(self, comando):
+        with self.esp32.estado_lock:
+            try:
+                return self._executar_comando(comando)
+            except Exception as erro:
+                print("[ESP32 VIRTUAL] Falha no comando:", type(erro).__name__)
+                return {"sucesso": False, "mensagem": "Comando nao confirmado pelo simulador.", "falha": True}
 
-
-    def atualizar_servidor(self, dados):
-        endereco = "http://127.0.0.1:5000/estado"
-
-        requisicao = Request(
-            endereco,
-            data=json.dumps(dados).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-
-        try:
-            with urlopen(requisicao, timeout=2) as resposta:
-                if resposta.status == 200:
-                    print("[SERVIDOR] Estado atualizado!")
-        except (URLError, TimeoutError):
-            print("[SERVIDOR] Não foi possível conectar ao servidor.")
-
-    def enviar_comando(self, comando, sincronizar_estado=True):
-
+    def _executar_comando(self, comando):
         if not isinstance(comando, dict):
             return {"sucesso": False, "mensagem": "Comando invalido"}
 
@@ -67,39 +52,18 @@ class ControladorBibo:
                 "mensagem": verificacao.get("motivo", "Comando bloqueado")
             }
 
-        mensagem = {
-            "dispositivo": "BIBO",
-            "comando": comando
-        }
-
-        print("\n[CÉREBRO] Enviando comando...")
-        print(json.dumps(mensagem, indent=4, ensure_ascii=False))
-
-                # Registrar o comando na comunicacao virtual
         confirmacao = self.comunicacao.enviar(comando)
-
         if not confirmacao["sucesso"]:
-            print("[CÉREBRO] Falha na comunicação com ESP32.")
-            return {"sucesso": False, "mensagem": confirmacao.get("mensagem")}
+            return {"sucesso": False, "mensagem": confirmacao["mensagem"], "falha": True}
 
+        mensagem = confirmacao["dados"]
         resposta = self.esp32.receber(mensagem)
-        if resposta["status"] != "simulado":
+        if resposta.get("status") != "simulado":
             return {
                 "sucesso": False,
                 "mensagem": resposta.get("mensagem", "Comando recusado pelo simulador")
             }
         estado_atual = self.esp32.consultar_estado()
-
-        print("\n[CÉREBRO] Resposta do ESP32:")
-        print(json.dumps(resposta, indent=4, ensure_ascii=False))
-
-        dados = {"status": estado_atual["estado"]}
-
-        if comando.get("sistema") == "rosto":
-            dados["expressao"] = comando.get("acao", "normal")
-
-        if sincronizar_estado:
-            self.atualizar_servidor(dados)
 
         if comando.get("acao") == "parar":
             confirmado = (

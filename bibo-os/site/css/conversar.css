@@ -150,6 +150,13 @@
   background: #211a2d;
 }
 
+.conversation-avatar > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #d6baf4;
+}
+
 .avatar-eyes {
   display: flex;
   justify-content: center;

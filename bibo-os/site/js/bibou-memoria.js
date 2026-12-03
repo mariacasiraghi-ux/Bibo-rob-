@@ -55,11 +55,31 @@
     return window.BibouPessoas.importarMemorias(destino, textos);
   }
 
+  const registroCriadoras = /^(?:criadoras\s*:|(?:as )?criadoras d[oe] (?:bibou|bibo|rob[o\u00f4]) s[a\u00e3]o\s+|(?:o )?(?:bibou|bibo|rob[o\u00f4]) foi criado por\s+)\s*(.+)$/iu;
+
+  function criadorasDoRegistro(texto) {
+    const nomes = texto.trim().match(registroCriadoras)?.[1]?.trim();
+    return nomes && !/\b(?:nao|desconhecid[oa]s?|a confirmar|pendente)\b/.test(normalizar(nomes)) ? nomes : null;
+  }
+
+  function confirmarCriadoras(texto) {
+    const valor = texto.trim();
+    const nomes = criadorasDoRegistro("Criadoras: " + valor.replace(registroCriadoras, "$1"));
+    if (!nomes || nomes.length > 120 || declaracaoPrivada(nomes) || !/\p{L}/u.test(nomes)) return false;
+    const itens = geral();
+    const ultimo = itens.findLast(item => criadorasDoRegistro(item.texto));
+    if (ultimo && normalizar(criadorasDoRegistro(ultimo.texto)) === normalizar(nomes)) return true;
+    return salvarGeral("Criadoras: " + nomes);
+  }
+
   function contextoGeral() {
     const itens = geral();
-    const base = itens.filter(item => inicial.some(original => original.id === item.id));
-    const recentes = itens.filter(item => !base.includes(item));
-    return [...base, ...recentes.slice(-(20 - base.length))].map(item => item.texto);
+    const criadoras = itens.findLast(item => criadorasDoRegistro(item.texto));
+    const base = itens.filter(item => item !== criadoras && inicial.some(original => original.id === item.id));
+    const recentes = itens.filter(item => item !== criadoras && !base.includes(item));
+    const limiteRecentes = 20 - base.length - (criadoras ? 1 : 0);
+    return [...base, ...recentes.slice(-limiteRecentes),
+      ...(criadoras ? [criadoras] : [])].map(item => item.texto);
   }
 
   const pedido = /^(?:por favor[,]?\s+)?(?:lembre[ -]se disso|guarde essa informa(?:ç|c)(?:ã|a)o|quero que voc(?:ê|e) lembre desta frase|lembre[ -]se|memorize|guarde)(?:[.!?]+)?(?:\s*:\s?([\s\S]*))?\s*$/iu;
@@ -82,6 +102,7 @@
     if (!["identidade", "criadoras", "projeto"].includes(proposta?.chave) ||
         typeof proposta.texto !== "string") return false;
     if (!proposta.texto.trim() || proposta.texto.length > 4000) return false;
+    if (proposta.chave === "criadoras") return confirmarCriadoras(proposta.texto);
     const dados = geral();
     const atual = dados.find(item => item.id === proposta.chave);
     if (atual) atual.texto = proposta.texto;
@@ -125,5 +146,5 @@
   }
 
   window.BibouMemoria = { geral, salvarGeral, apagarGeral, contextoGeral, contextoIndividual,
-    fontesAnteriores, importar, comando, confirmarProposta, declaracaoPrivada };
+    fontesAnteriores, importar, comando, confirmarProposta, confirmarCriadoras, declaracaoPrivada };
 })();

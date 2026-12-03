@@ -93,15 +93,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (evento.key === "Escape") fecharMenu();
   });
 
-  // ESTADO COMPARTILHADO
-
-  function compartilharVelocidade(valor) {
-    if (!window.BibouEstado) return;
-
-    window.BibouEstado.atualizar({
-      velocidade: valor
-    });
-  }
+  window.addEventListener("bibou:estado", () => {
+    const estado = window.BibouEstado.obter();
+    const motores = document.querySelector("[data-estado-motores]");
+    const conexao = document.querySelector("[data-estado-conexao]");
+    if (motores) motores.textContent = estado.velocidade ? `Movimento virtual ${estado.velocidade}%` : "Em repouso";
+    if (conexao) conexao.textContent = estado.conexao === "conectado" ? "ESP32 virtual conectado" : "Desconectado";
+  });
 
   function registrarComando(nome) {
     ultimoComando.textContent = nome;
@@ -170,7 +168,6 @@ document.addEventListener("DOMContentLoaded", () => {
     atualizarVisual();
     registrarComando(nomes[novo]);
 
-    compartilharVelocidade(direcoesJoystick.includes(novo) ? intensidade : 0);
   }
 
   function centralizarJoystick() {
@@ -178,19 +175,19 @@ document.addEventListener("DOMContentLoaded", () => {
     handle.style.top = "50%";
   }
 
-  function pararMovimentoRemoto() {
+  function pararMovimentoRemoto(explicita = false) {
     const remoto = movimentoRemoto;
     if (remoto) {
       clearTimeout(remoto.timer);
       movimentoRemoto = null;
-      enviarParadaOrdenada(remoto.sessao);
+      enviarParadaOrdenada(remoto.sessao, explicita);
     }
   }
 
-  function pararTudo() {
-    pararMovimentoRemoto();
+  function pararTudo(explicita = false) {
+    pararMovimentoRemoto(explicita === true);
     if (sessaoGesto) {
-      enviarParadaOrdenada(sessaoGesto);
+      enviarParadaOrdenada(sessaoGesto, explicita === true);
       sessaoGesto = null;
     }
     pointerAtivo = null;
@@ -250,7 +247,7 @@ document.addEventListener("DOMContentLoaded", () => {
     );
     const dados = await resposta.json();
     if (!resposta.ok || dados.sucesso !== true) {
-      throw new Error(dados.erro || "Comando não confirmado pela API.");
+      throw Object.assign(new Error(dados.erro || "Comando não confirmado pela API."), { status: resposta.status });
     }
     return dados;
   }
@@ -259,15 +256,16 @@ document.addEventListener("DOMContentLoaded", () => {
     console.error("Falha ao comunicar com o simulador:", erro);
     const toast = $("toast");
     if (toast) {
-      toast.textContent = "Comunicação indisponível; o watchdog virtual interromperá o movimento.";
+      toast.textContent = erro.message || "Comando não confirmado pelo simulador.";
       toast.classList.add("visivel");
       setTimeout(() => toast.classList.remove("visivel"), 4000);
     }
   }
 
-  function enviarParadaOrdenada(sessao) {
+  function enviarParadaOrdenada(sessao, explicita = false) {
     enviarComandoOrdenado("controle/parar", "parar", sessao)
       .catch(erro => {
+        if (explicita && (erro.status === 409 || sessao.geracao === null)) return enviarParadaGeral();
         if (sessao === sessaoControle) mostrarFalhaControle(erro);
       });
   }
@@ -324,18 +322,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function solicitarParada() {
-    // A resposta visual local não espera pela rede.
+  function solicitarParada() {
     const remoto = movimentoRemoto || sessaoGesto;
-    pararTudo();
-
+    pararTudo(true);
     if (remoto) return;
+    if (sessaoControle) enviarParadaOrdenada(sessaoControle, true);
+    else enviarParadaGeral();
+  }
 
-    if (sessaoControle) {
-      enviarParadaOrdenada(sessaoControle);
-      return;
-    }
-
+  async function enviarParadaGeral() {
     try {
       const resposta = await fetch(
         api("controle/parar"),
@@ -373,10 +368,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (fonteAtiva === "teclado") {
       movimentoRemoto.intensidade = velocidade;
-      compartilharVelocidade(velocidade);
     } else if (fonteAtiva === "botao") {
       movimentoRemoto.intensidade = velocidade;
-      compartilharVelocidade(velocidade);
     }
   });
 
@@ -421,7 +414,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (movimento !== direcao || fonteAtiva !== "joystick") {
       definirMovimento(direcao, "joystick", intensidade);
     } else if (movimentoRemoto?.intensidade !== intensidade) {
-      compartilharVelocidade(intensidade);
     }
 
     if (movimentoRemoto) {
@@ -633,7 +625,6 @@ document.addEventListener("DOMContentLoaded", () => {
   atualizarVisual();
 
   // Não deixar movimento antigo ativo ao abrir a tela.
-  compartilharVelocidade(0);
 
   console.log(
     "BIBOU OS — Controle Premium carregado!"

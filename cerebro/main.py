@@ -1,172 +1,68 @@
+"""Terminal do BIBOU conectado a API local do BIBOU OS."""
 
-from comandos import interpretar_comando
-from controlador import ControladorBibo
-from personalidade import PersonalidadeBibo
-from inteligencia import InteligenciaBibo
-from config import MODO_IA
+import json
+import sys
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-# Monitoramento automatico da bateria
-from monitor_segundo_plano import MonitorSegundoPlano
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-
-# ==========================================
-# INICIALIZACAO DO BIBOU
-# ==========================================
-
-bibo = ControladorBibo()
-personalidade = PersonalidadeBibo()
-inteligencia = InteligenciaBibo()
-
-monitor = MonitorSegundoPlano()
-
-EXPRESSOES = (
-    "feliz",
-    "triste",
-    "surpreso",
-    "calmo",
-    "carinho",
-    "sono",
-    "curioso",
-    "animado",
-)
-
-print("=" * 45)
-print("         BIBOU - SISTEMA CENTRAL")
-print("=" * 45)
-
-print("\nBIBOU iniciado com sucesso!")
-
-print("\nMovimentos:")
-print("frente, tras, esquerda, direita, parar")
-print("acenar, dancar")
-
-print("\nExpressoes:")
-print(", ".join(EXPRESSOES))
-print("piscar")
-
-print("\nConversacao:")
-print("Personalidade e memoria ativadas!")
-
-print("\nInteligencia artificial:")
-
-if MODO_IA == "gemini":
-    print("Gemini online ativado!")
-else:
-    print("Modo de simulacao ativado.")
+from config import PORTA_API
 
 
-# ==========================================
-# INICIAR MONITORAMENTO
-# ==========================================
-
-monitor.iniciar()
-
-print("\nMonitoramento virtual da bateria ativado!")
-print("\nDigite 'sair' para encerrar.")
-
-
-# ==========================================
-# CONVERSACAO PRINCIPAL
-# ==========================================
-
-try:
-    while True:
-
-        try:
-            entrada = input("\nVocê: ").strip()
-
-        except (KeyboardInterrupt, EOFError):
-            print("\nBIBOU: Ate logo!")
-            break
-
-        if not entrada:
-            continue
-
-        comando_digitado = entrada.lower()
-
-        if comando_digitado == "sair":
-            print("\nBIBOU: Ate logo!")
-            break
-
-        # 1. Controlar expressoes originais do BIBOU OS
-        if comando_digitado in EXPRESSOES or comando_digitado == "normal":
-
-            expressao = (
-                "calmo"
-                if comando_digitado == "normal"
-                else comando_digitado
-            )
-
-            bibo.atualizar_servidor({
-                "expressao": expressao
-            })
-
-            print(
-                f"\nBIBOU: Expressao alterada para {expressao}!"
-            )
-            continue
-
-        # 2. Fazer o BIBOU piscar
-        if comando_digitado == "piscar":
-
-            bibo.atualizar_servidor({
-                "piscar": True
-            })
-
-            print("\nBIBOU: Piscando!")
-            continue
-
-        # 3. Verificar comandos de movimento
-        comando = interpretar_comando(entrada)
-
-        if comando:
-            bibo.enviar_comando(comando)
-            continue
-
-        # 4. Consultar personalidade e memoria
-        resposta = personalidade.responder(entrada)
-
-        # 5. Perguntas desconhecidas vao para a IA
-        if resposta["texto"].startswith(
-            "Ainda estou aprendendo a conversar!"
-        ):
-
-            print(
-                "\n[BIBOU] Consultando inteligencia artificial..."
-            )
-
+def consultar_api(rota, dados=None):
+    requisicao = Request(
+        f"http://127.0.0.1:{PORTA_API}/api/{rota}",
+        data=json.dumps(dados).encode("utf-8") if dados is not None else None,
+        headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urlopen(requisicao, timeout=35 if rota == "conversar" else 3) as resposta:
+            return json.load(resposta)
+    except HTTPError as erro:
+        with erro:
             try:
-                resposta = inteligencia.responder(entrada)
+                return {"erro": json.load(erro).get("erro", "Falha na API.")}
+            except (ValueError, AttributeError):
+                return {"erro": "Falha na API do BIBOU."}
+    except (URLError, TimeoutError, ValueError):
+        return {"erro": "API local indisponivel. Inicie com python -m cerebro.api."}
 
-            except Exception as erro:
-                print(
-                    "[BIBOU] Erro na inteligencia:",
-                    type(erro).__name__
-                )
 
-                resposta = {
-                    "texto": (
-                        "Minha inteligencia artificial esta "
-                        "temporariamente indisponivel."
-                    ),
-                    "expressao": "calmo"
-                }
+def main():
+    print("BIBOU | Terminal do ESP32 virtual")
+    print("Digite status, piscar, uma mensagem ou sair.")
+    expressoes = {
+        "normal", "neutro", "feliz", "triste", "bravo", "assustado",
+        "curioso", "sono", "sonolento", "surpreso", "calmo", "carinho", "animado"
+    }
+    referencia = None
+    while True:
+        try:
+            mensagem = input("Voce: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        comando = mensagem.lower()
+        if comando == "sair":
+            break
+        if not comando:
+            continue
+        if comando == "status":
+            resposta = consultar_api("status")
+        elif comando in expressoes or comando == "piscar":
+            resposta = consultar_api("rosto", {"piscar": True} if comando == "piscar"
+                                      else {"expressao": comando})
+        else:
+            resposta = consultar_api("conversar", {"mensagem": mensagem, "referencia_comando": referencia})
+            acoes = resposta.get("comando", {}).get("acoes_confirmadas")
+            if acoes and resposta["comando"]["sucesso"]:
+                referencia = None if "parar" in acoes else acoes
+        print("BIBOU:", resposta.get("erro") or resposta.get("texto") or json.dumps(
+            resposta, ensure_ascii=False
+        ))
 
-        # 6. Exibir resposta
-        print("\nBIBOU:", resposta["texto"])
 
-        # 7. Atualizar o rosto digital
-        expressao_resposta = resposta.get(
-            "expressao", "calmo"
-        )
-
-        if expressao_resposta not in EXPRESSOES:
-            expressao_resposta = "calmo"
-
-        bibo.atualizar_servidor({
-            "expressao": expressao_resposta
-        })
-
-finally:
-    # Encerrar monitoramento ao sair
-    monitor.parar()
+if __name__ == "__main__":
+    main()

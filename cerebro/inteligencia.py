@@ -12,6 +12,7 @@ if PASTA_PRINCIPAL not in sys.path:
     sys.path.insert(0, PASTA_PRINCIPAL)
 
 from config import MODO_IA, MAX_CARACTERES_PERGUNTA
+from identidade import NOME, PERSONALIDADE_PADRAO
 
 if __package__:
     from .ia_gemini import IAGeminiBibo
@@ -21,7 +22,7 @@ else:
 
 class InteligenciaBibo:
     def __init__(self):
-        self.nome = "BIBO"
+        self.nome = NOME
         self.modo = MODO_IA
         self.ia_gemini = None
 
@@ -59,19 +60,19 @@ class InteligenciaBibo:
 
         return " ".join(texto.split())
 
-    def responder(self, pergunta, historico=None, tom="", memoria=None, fatos=None):
+    def responder(self, pergunta, historico=None, tom="", memoria=None, fatos=None, estado=None, personalidade=PERSONALIDADE_PADRAO):
         pergunta = pergunta.strip()
 
         if not pergunta:
             return {
                 "texto": "Pode me fazer uma pergunta?",
-                "expressao": "normal"
+                "expressao": "normal", "origem": "local"
             }
 
         if len(pergunta) > MAX_CARACTERES_PERGUNTA:
             return {
                 "texto": "Sua pergunta ficou muito longa!",
-                "expressao": "normal"
+                "expressao": "normal", "origem": "local"
             }
 
         if self.modo == "simulacao":
@@ -83,12 +84,14 @@ class InteligenciaBibo:
                 historico=historico,
                 tom=tom,
                 memoria=memoria,
-                fatos=fatos
+                fatos=fatos,
+                estado=estado,
+                personalidade=personalidade
             )
 
         return {
             "texto": "Meu modo de inteligência não foi reconhecido.",
-            "expressao": "normal"
+            "expressao": "normal", "origem": "local"
         }
 
     def responder_simulacao(self, pergunta):
@@ -99,7 +102,7 @@ class InteligenciaBibo:
                 "texto": self.respostas_simuladas[
                     pergunta_normalizada
                 ],
-                "expressao": "feliz"
+                "expressao": "feliz", "origem": "local"
             }
 
         return {
@@ -108,5 +111,5 @@ class InteligenciaBibo:
                 "Quando minha IA online estiver conectada, "
                 "poderei responder perguntas novas."
             ),
-            "expressao": "normal"
+            "expressao": "normal", "origem": "local"
         }

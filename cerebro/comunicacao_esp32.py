@@ -28,8 +28,11 @@ class ComunicacaoESP32:
                 "mensagem": str(erro)
             }
 
+        if "texto" in comando:
+            mensagem["comando"]["texto"] = comando["texto"]
+
         if self.modo == "virtual":
-            if not self.conectado:
+            if not self.conectado and (comando.get("sistema"), comando.get("acao")) != ("motores", "parar"):
                 return {"sucesso": False, "mensagem": "ESP32 virtual desconectado"}
             print("[ESP32 VIRTUAL] Mensagem preparada:")
             print(ProtocoloESP32.converter_json(mensagem))

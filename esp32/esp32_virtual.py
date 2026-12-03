@@ -2,6 +2,8 @@ import math
 import threading
 import time
 
+from cerebro.analise_sensores import AnaliseSensores
+from cerebro.monitor_bateria import MonitorBateria
 from esp32.movimentos import MovimentosBibo
 from esp32.estacao_virtual import EstacaoVirtual
 from esp32.sensores_virtuais import SensoresVirtuais
@@ -10,6 +12,9 @@ from esp32.sensores_virtuais import SensoresVirtuais
 class ESP32Virtual:
     WATCHDOG_TIMEOUT_SECONDS = 1.5
     TEMPO_ATE_BASE = 3
+    TEMPO_ENCAIXE = 0.35
+    INTERVALO_EXPRESSAO_CONVERSA = 1.0
+    INTERVALO_MONITOR = 0.25
     TEMPO_PASSO_CARGA = 0.7
     DURACAO_POSE = 0.3
     MOVIMENTOS_VALIDOS = frozenset(MovimentosBibo.DIRECOES)
@@ -30,12 +35,24 @@ class ESP32Virtual:
             raise ValueError("O timeout do watchdog deve ser um numero positivo")
 
         self.timeout_watchdog = float(timeout_watchdog)
-        self._condition = threading.Condition()
+        self.estado_lock = threading.RLock()
+        self._condition = threading.Condition(self.estado_lock)
         self._estado = "DISPONIVEL"
         self.expressao = "normal"
+        self._prazo_expressao = None
+        self._expressao_pendente = None
+        self._ultima_expressao_conversa = float("-inf")
+        self.direcao = "centro"
+        self.piscada_id = 0
         self.sensores = SensoresVirtuais()
         self.estacao = EstacaoVirtual()
         self.recarga = "fora"
+        self.monitor_bateria = MonitorBateria()
+        self.analisador = AnaliseSensores()
+        self.falha_recarga = None
+        self._retorno_solicitado = False
+        self.ciclo_movimento = 0
+        self._encerrado = False
         self._prazo_recarga = None
         self.movimentos = MovimentosBibo()
         self._prazo_movimento = None
@@ -43,13 +60,19 @@ class ESP32Virtual:
         self._passos_gesto = []
         self._prazo_gesto = None
 
-        # Uma única thread por instância; ela permanece adormecida sem movimento.
+        # Uma thread arbitra seguranca, gestos e recarga no mesmo estado virtual.
         self._watchdog = threading.Thread(
             target=self._executar_watchdog,
             name="ESP32VirtualWatchdog",
             daemon=True
         )
         self._watchdog.start()
+
+    def fechar(self):
+        with self._condition:
+            self._encerrado = True
+            self._condition.notify_all()
+        self._watchdog.join()
 
     @property
     def estado(self):
@@ -61,8 +84,15 @@ class ESP32Virtual:
             return {
                 "estado": self._estado,
                 "expressao": self.expressao,
+                "direcao": self.direcao,
+                "piscada_id": self.piscada_id,
                 "gesto": self.gesto,
                 "recarga": self.recarga,
+                "falha_recarga": self.falha_recarga,
+                "energia": (
+                    {"estado": "CARGA_COMPLETA", "acao": "sair_base"} if self.recarga == "completa"
+                    else self.monitor_bateria.verificar(**self.sensores.ler_bateria())
+                ),
                 "leituras": self.sensores.ler_todos(),
                 "articulacoes": {
                     nome: getattr(self.movimentos, nome) for nome in (
@@ -72,6 +102,24 @@ class ESP32Virtual:
                 "roda_esquerda": self.movimentos.roda_esquerda,
                 "roda_direita": self.movimentos.roda_direita
             }
+
+    def aguardar_acao(self, comando, cancelada):
+        sistema = comando["sistema"]
+        if sistema not in ("motores", "gestos"):
+            return not cancelada()
+        with self._condition:
+            prazo = self._prazo_gesto if sistema == "gestos" else self._prazo_movimento
+            if prazo is None:
+                return not cancelada()
+            if sistema == "gestos":
+                prazo += len(self._passos_gesto) * self.DURACAO_POSE
+            terminou = self._condition.wait_for(
+                lambda: cancelada() or (
+                    self.gesto is None if sistema == "gestos" else self._prazo_movimento is None
+                ),
+                timeout=max(0, prazo - time.monotonic()) + 0.5
+            )
+            return terminou and not cancelada()
 
     def _aplicar_pose(self, horizontal, vertical, esquerdo, direito):
         self.movimentos.mover_cabeca(horizontal, vertical)
@@ -99,14 +147,93 @@ class ESP32Virtual:
         self.sensores.velocidade = 0
         self._prazo_movimento = None
 
+    def _limpar_expressao_pendente(self):
+        self._prazo_expressao = None
+        self._expressao_pendente = None
+
+    def _atualizar_expressao_conversa(self, expressao, agora):
+        if self.recarga != "fora" or self._estado == "BATERIA_CRITICA":
+            self._limpar_expressao_pendente()
+            return
+        if expressao == self.expressao:
+            self._limpar_expressao_pendente()
+            return
+        prazo = self._ultima_expressao_conversa + self.INTERVALO_EXPRESSAO_CONVERSA
+        if agora >= prazo:
+            self.expressao = expressao
+            self._ultima_expressao_conversa = agora
+            self._limpar_expressao_pendente()
+        else:
+            self._expressao_pendente = expressao
+            self._prazo_expressao = prazo
+        self._condition.notify_all()
+
+    def _encerrar_recarga(self, falha=None):
+        self._limpar_expressao_pendente()
+        self.estacao.desconectar()
+        self.estacao.distancia_cm = 150
+        self.sensores.carregando = False
+        self.recarga = "fora"
+        self._prazo_recarga = None
+        self.falha_recarga = falha
+        self._estado = "FALHA_RECARGA" if falha else "DISPONIVEL"
+        self.expressao = "triste" if falha else "neutro"
+
+    def _caminho_seguro(self):
+        return self.analisador.analisar(self.sensores.ler_todos())["seguro_para_mover"]
+
+    def _iniciar_recarga(self, agora):
+        self._limpar_expressao_pendente()
+        self._retorno_solicitado = True
+        self.ciclo_movimento += 1
+        self._interromper_gesto()
+        self._parar_rodas()
+        if not self.estacao.disponivel or not self._caminho_seguro():
+            motivo = "Base virtual indisponivel." if not self.estacao.disponivel else "Caminho para a base bloqueado."
+            self._encerrar_recarga(motivo)
+            return motivo
+        self.falha_recarga = None
+        self._estado = "PROCURANDO_BASE"
+        self.expressao = "curioso"
+        self.recarga = "procurando"
+        self._prazo_recarga = agora + self.TEMPO_ATE_BASE
+        self._condition.notify_all()
+        return None
+
+    def _monitorar_energia(self, agora):
+        if self.recarga in ("procurando", "encaixando") and not self._caminho_seguro():
+            self._encerrar_recarga("Caminho para a base bloqueado.")
+        elif self.recarga != "fora" and not self.estacao.disponivel:
+            self._encerrar_recarga("Base virtual indisponivel.")
+        if self.recarga != "fora":
+            return
+        energia = self.monitor_bateria.verificar(**self.sensores.ler_bateria())["estado"]
+        if energia == "CRITICO":
+            if self._estado != "BATERIA_CRITICA" and not self.falha_recarga:
+                self.ciclo_movimento += 1
+            self._interromper_gesto()
+            if self._prazo_movimento is not None:
+                self._parar_rodas()
+            if not self.falha_recarga:
+                self._estado = "BATERIA_CRITICA"
+        elif energia == "BAIXO" and not self._retorno_solicitado:
+            self._iniciar_recarga(agora)
+        elif energia == "NORMAL":
+            self._retorno_solicitado = False
+            if self._estado == "BATERIA_CRITICA":
+                self._estado = "DISPONIVEL"
+
     def _avancar_recarga(self, agora):
-        chegando = self.recarga == "procurando"
-        if chegando:
+        if self.recarga == "procurando":
             self.estacao.distancia_cm = 0
+            self.recarga = "encaixando"
+            self._estado = "ENCAIXANDO_BASE"
+            self._prazo_recarga = agora + self.TEMPO_ENCAIXE
+            return
+        encaixando = self.recarga == "encaixando"
+        if encaixando:
             if not self.estacao.conectar()["sucesso"]:
-                self.recarga = "fora"
-                self._estado = "BASE_INDISPONIVEL"
-                self._prazo_recarga = None
+                self._encerrar_recarga("Nao foi possivel encaixar na base virtual.")
                 return
         else:
             self.sensores.bateria = min(100, self.sensores.bateria + 1)
@@ -114,7 +241,7 @@ class ESP32Virtual:
         self.sensores.carregando = self.sensores.bateria < 100
         self.recarga = "carregando" if self.sensores.carregando else "completa"
         self._estado = "CARREGANDO" if self.sensores.carregando else "CARGA_COMPLETA"
-        if chegando or not self.sensores.carregando:
+        if encaixando or not self.sensores.carregando:
             self.expressao = "sonolento" if self.sensores.carregando else "feliz"
         self._prazo_recarga = agora + self.TEMPO_PASSO_CARGA if self.sensores.carregando else None
 
@@ -126,19 +253,18 @@ class ESP32Virtual:
                 self.sensores.inclinacao = dados["inclinacao"]
             if "distancias" in dados:
                 self.sensores.distancias = dados["distancias"].copy()
+            self._monitorar_energia(time.monotonic())
+            self._condition.notify_all()
 
     def _executar_watchdog(self):
         with self._condition:
-            while True:
-                prazos = [
-                    p for p in (self._prazo_movimento, self._prazo_gesto, self._prazo_recarga)
-                    if p is not None
-                ]
-                if not prazos:
-                    self._condition.wait()
-                    continue
-
+            while not self._encerrado:
                 agora = time.monotonic()
+                self._monitorar_energia(agora)
+                prazos = [agora + self.INTERVALO_MONITOR]
+                prazos.extend(p for p in (
+                    self._prazo_movimento, self._prazo_gesto, self._prazo_recarga, self._prazo_expressao
+                ) if p is not None)
                 restante = min(prazos) - agora
                 if restante > 0:
                     self._condition.wait(timeout=restante)
@@ -152,7 +278,12 @@ class ESP32Virtual:
                 if self._prazo_gesto is not None and self._prazo_gesto <= agora:
                     self._avancar_gesto(agora)
                 if self._prazo_recarga is not None and self._prazo_recarga <= agora:
-                    self._avancar_recarga(agora)
+                    try:
+                        self._avancar_recarga(agora)
+                    except Exception:
+                        self._encerrar_recarga("Falha no ciclo da base virtual.")
+                if self._prazo_expressao is not None and self._prazo_expressao <= agora:
+                    self._atualizar_expressao_conversa(self._expressao_pendente, agora)
                 self._condition.notify_all()
 
     def receber(self, mensagem):
@@ -169,18 +300,24 @@ class ESP32Virtual:
         with self._condition:
             print("\n[ESP32] Comando recebido!")
             erro = {"dispositivo": "BIBO", "status": "erro", "estado": self._estado}
-            if self.recarga != "fora" and (
+            if (self.recarga != "fora" or self.sensores.bateria <= self.monitor_bateria.limite_critico) and (
                 (sistema == "motores" and acao != "parar")
                 or sistema in ("gestos", "bracos", "corpo")
             ):
-                return {**erro, "mensagem": "Saia da base antes de movimentar o BIBOU."}
+                return {**erro, "mensagem": (
+                    "Saia da base antes de movimentar o BIBOU." if self.recarga != "fora"
+                    else "Bateria critica. Recarregue o BIBOU antes de movimentar."
+                )}
 
             if sistema == "motores":
                 if acao == "parar":
                     self._interromper_gesto()
                     self._parar_rodas()
-                    if self.recarga == "fora":
-                        self._estado = "DISPONIVEL"
+                    if self.recarga in ("procurando", "encaixando"):
+                        self._encerrar_recarga()
+                    if self.recarga == "fora" and self._estado != "BATERIA_CRITICA":
+                        self._estado = "FALHA_RECARGA" if self.falha_recarga else "DISPONIVEL"
+                    self._monitorar_energia(time.monotonic())
                     self._condition.notify_all()
                 elif acao in self.MOVIMENTOS_VALIDOS:
                     self._interromper_gesto()
@@ -204,9 +341,19 @@ class ESP32Virtual:
                 self._avancar_gesto(time.monotonic())
                 self._condition.notify_all()
 
-            elif sistema == "rosto" and acao in self.EXPRESSOES:
-                self.expressao = acao
-                print(f"[ROSTO] Expressão: {acao}")
+            elif sistema == "rosto" and (acao in self.EXPRESSOES or acao == "atualizar"):
+                parametros = comando.get("parametros") or {}
+                if acao != "atualizar":
+                    if parametros.get("origem") == "conversa":
+                        self._atualizar_expressao_conversa(acao, time.monotonic())
+                    else:
+                        self._limpar_expressao_pendente()
+                        self._ultima_expressao_conversa = float("-inf")
+                        self.expressao = acao
+                if "direcao" in parametros:
+                    self.direcao = parametros["direcao"]
+                if parametros.get("piscar"):
+                    self.piscada_id += 1
 
             elif sistema == "audio":
                 print("[ÁUDIO] BIBO:", comando.get("texto", ""))
@@ -214,26 +361,15 @@ class ESP32Virtual:
             elif sistema == "energia" and acao == "retornar_base":
                 if self.recarga != "fora":
                     return {**erro, "mensagem": "Já existe uma recarga em andamento ou concluída."}
-                if not self.estacao.localizar()["encontrada"]:
-                    return {**erro, "mensagem": "Base virtual indisponível."}
-                self._interromper_gesto()
-                self._parar_rodas()
-                self._estado = "PROCURANDO_BASE"
-                self.expressao = "curioso"
-                self.recarga = "procurando"
-                self._prazo_recarga = time.monotonic() + self.TEMPO_ATE_BASE
-                self._condition.notify_all()
+                falha = self._iniciar_recarga(time.monotonic())
+                if falha:
+                    return {**erro, "estado": self._estado, "mensagem": falha}
 
             elif sistema == "energia" and acao == "sair_base":
                 if self.recarga == "fora":
-                    return {**erro, "mensagem": "O BIBOU já está fora da base."}
-                self.estacao.desconectar()
-                self.estacao.distancia_cm = 150
-                self.sensores.carregando = False
-                self.recarga = "fora"
-                self._prazo_recarga = None
-                self._estado = "DISPONIVEL"
-                self.expressao = "neutro"
+                    return {**erro, "mensagem": "O BIBOU ja esta fora da base."}
+                self._encerrar_recarga()
+                self._monitorar_energia(time.monotonic())
                 self._condition.notify_all()
 
             else:

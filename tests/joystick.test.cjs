@@ -53,6 +53,7 @@ function montar() {
   let geracao = 0;
   let segurarMovimento = false;
   let segurarSessao = false;
+  let sessaoObsoleta = false;
   runInNewContext(script, {
     document, window, console: { log() {}, info() {}, error: erro => erros.push(erro) },
     crypto: { randomUUID: () => "sessao-" + (geracao + 1) },
@@ -74,6 +75,9 @@ function montar() {
       }
       if (url.endsWith("/parar")) {
         paradas.push({ ...dados, keepalive: opcoes.keepalive });
+        if (sessaoObsoleta && dados.sessao) {
+          return Promise.resolve({ ...responder(false, { erro: "Sessao antiga" }), status: 409 });
+        }
         return Promise.resolve(responder());
       }
       const envio = { ...dados, tempo };
@@ -93,6 +97,7 @@ function montar() {
     },
     segurarMovimento: () => { segurarMovimento = true; },
     segurarSessao: () => { segurarSessao = true; },
+    tornarSessaoObsoleta: () => { sessaoObsoleta = true; },
     emitir: (evento, dx = 0, dy = 0) => joystick.emitir(evento, {
       pointerId: 1, clientX: 100 + dx, clientY: 100 + dy
     }),
@@ -138,12 +143,11 @@ test("zona morta de 22%, velocidade proporcional e retomada após o centro", asy
   tela.emitir("pointermove", 29);
   await tela.avancar(100);
   assert.equal(tela.movimentos[1].velocidade, 50);
-  assert.equal(tela.velocidades.at(-1), 50);
+  assert.deepEqual(tela.velocidades, []);
   tela.emitir("pointermove", 12.75);
   await flush();
   assert.equal(tela.paradas.length, 1);
   assert.equal(tela.handle.style.left, "50%");
-  assert.equal(tela.velocidades.at(-1), 0);
   await tela.avancar(300);
   assert.equal(tela.movimentos.length, 2);
   tela.emitir("pointermove", 0, -58);
@@ -308,13 +312,11 @@ test("velocidade selecionada e indicação visual acompanham teclado e soltura p
   await tela.avancar(100);
   assert.equal(tela.movimentos[1].comando, "frente");
   assert.equal(tela.movimentos[1].velocidade, 35);
-  assert.equal(tela.velocidades.at(-1), 35);
   assert.equal(tela.botaoDireita.classList.contains("pressed"), false);
   tela.tecla("keyup", "w");
   await flush();
   assert.equal(tela.handle.style.left, "50%");
   assert.equal(tela.handle.style.top, "50%");
-  assert.equal(tela.velocidades.at(-1), 0);
   assert.equal(tela.paradas.length, 1);
 });
 
@@ -414,4 +416,18 @@ test("teclado mantém o limite de 10 envios por segundo com tecla repetida", asy
   assert.deepEqual(tela.movimentos.map(envio => envio.tempo),
     [0, 100, 200, 300, 400, 500, 600, 700, 800, 900]);
   assert.ok(tela.movimentos.every(envio => envio.geracao === tela.movimentos[0].geracao));
+});
+
+
+test("a parada explicita continua valendo quando outra interface assumiu o controle", async () => {
+  const tela = montar();
+  tela.emitir("pointerdown", 25);
+  await flush();
+  tela.tornarSessaoObsoleta();
+  tela.document.getElementById("paradaGeral").emitir("click");
+  await flush();
+  assert.equal(tela.paradas.length, 2);
+  assert.ok(tela.paradas[0].sessao);
+  assert.equal(tela.paradas[1].comando, "parar");
+  assert.equal(tela.paradas[1].sessao, undefined);
 });

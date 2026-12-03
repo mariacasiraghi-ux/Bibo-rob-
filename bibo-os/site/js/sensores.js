@@ -185,6 +185,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (carregando) {
       status.textContent = "ϟ Carregando";
       status.style.color = "#80d8b0";
+    } else if (nivel <= 10) {
+      status.textContent = "Bateria crítica";
+      status.style.color = "#e7a1a1";
     } else if (nivel <= 20) {
       status.textContent = "● Bateria baixa";
       status.style.color = "#e7a1a1";
@@ -331,7 +334,7 @@ document.addEventListener("DOMContentLoaded", () => {
       estado.recarga === "fora";
 
     ajusteMotores.disabled =
-      estado.recarga !== "fora";
+      estado.recarga !== "fora" || estado.bateria <= 10;
   }
 
   for (const [id, comando] of [["iniciarRecarga", "retornar_base"], ["sairBase", "sair_base"]]) {
@@ -359,10 +362,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const etapas = {
       fora: ["Fora da base", "BIBOU está aguardando um comando."],
       procurando: ["Procurando a base…", "BIBOU está se aproximando da base virtual."],
+      encaixando: ["Encaixando na base", "BIBOU está conectando ao carregador virtual."],
       carregando: ["Carregando…", "A bateria virtual está sendo recarregada."],
       completa: ["Carga completa!", "BIBOU está com 100% de bateria virtual."]
     };
-    atualizarEstadoRecarga(...etapas[estado.recarga]);
+    if (dados.falha_recarga) atualizarEstadoRecarga("Falha na recarga", dados.falha_recarga);
+    else atualizarEstadoRecarga(...etapas[estado.recarga]);
     bibouRecarga.classList.toggle("na-base", estado.recarga !== "fora");
     ajusteInclinacao.value = estado.inclinacao;
     ajusteBateria.disabled = estado.recarga !== "fora";
