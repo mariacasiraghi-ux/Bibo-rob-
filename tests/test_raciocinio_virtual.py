@@ -11,6 +11,7 @@ import ia_gemini
 
 class RaciocinioVirtual(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(api.app.config, {"TESTING": True, "BIBOU_TESTAR_CONTEXTO_ONLINE": True}))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         controlador = api.ControladorBibo()
         self.esp = controlador.esp32

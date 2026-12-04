@@ -22,6 +22,7 @@
   <script src="../js/bibou-emojis.js" defer></script>
   <script src="../js/bibou-pessoas.js" defer></script>
   <script src="../js/bibou-memoria.js" defer></script>
+  <script src="../js/bibou-conta.js" defer></script>
   <script src="../js/conversar.js" defer></script>
   <script src="../js/conversar-preferencias.js" defer></script>
   
@@ -146,6 +147,8 @@
               <div class="chat-pessoa">
                 <label for="pessoaAtiva">Pessoa no chat</label>
                 <select id="pessoaAtiva"></select>
+                <button type="button" id="usarContaBibou">Usar conta local</button>
+                <p id="avisoContaChat" role="status"></p>
               </div>
               <button type="button" id="abrirPainelConversa" class="conversation-reset"
                       aria-expanded="false" aria-controls="painelConversa">BIBOU e voz</button>

@@ -1,5 +1,6 @@
 
 import os
+import re
 import sys
 import unicodedata
 
@@ -29,21 +30,21 @@ class InteligenciaBibo:
         if self.modo == "gemini":
             self.ia_gemini = IAGeminiBibo()
 
-        self.respostas_simuladas = {
-            "por que o ceu e azul": (
-                "O céu parece azul porque a luz do Sol "
-                "se espalha na atmosfera!"
+        self.conhecimento_local = {
+            r"(?:por que|porque|como|o que faz) (?:o )?ceu (?:e|ser|parecer|parece|fica|ficar|tem (?:a )?cor) azul": (
+                "A atmosfera espalha a luz azul do Sol mais do que a luz vermelha. "
+                "Por isso, durante o dia, vemos luz azul vindo de várias direções do céu."
             ),
-            "o que e inteligencia artificial": (
+            r"(?:o que e|o que significa|como funciona|defina) (?:a )?inteligencia artificial": (
                 "Inteligência artificial é uma tecnologia "
                 "que permite aos computadores reconhecer "
                 "padrões e responder perguntas!"
             ),
-            "o que e um robo": (
+            r"(?:o que e|o que significa|defina) (?:um )?robo": (
                 "Um robô é uma máquina programada para "
                 "realizar tarefas!"
             ),
-            "por que a lua brilha": (
+            r"(?:por que|porque|como) (?:a )?lua (?:brilha|fica iluminada|parece brilhar)": (
                 "A Lua não produz luz própria! "
                 "Ela reflete a luz do Sol."
             )
@@ -94,16 +95,19 @@ class InteligenciaBibo:
             "expressao": "normal", "origem": "local"
         }
 
-    def responder_simulacao(self, pergunta):
-        pergunta_normalizada = self.normalizar(pergunta)
+    def responder_conhecimento_local(self, pergunta):
+        texto = self.normalizar(pergunta)
+        texto = re.sub(r"^(?:oi[, ]+)?(?:bibou|bibo)[,!: ]+", "", texto)
+        texto = re.sub(r"^(?:(?:voce )?(?:pode|poderia|consegue) )?(?:me )?(?:explicar|dizer|explique|diga) ", "", texto)
+        texto = re.sub(r",? por favor$", "", texto)
+        for padrao, resposta in self.conhecimento_local.items():
+            if re.fullmatch(padrao, texto):
+                return {"texto": resposta, "expressao": "feliz", "origem": "local"}
+        return None
 
-        if pergunta_normalizada in self.respostas_simuladas:
-            return {
-                "texto": self.respostas_simuladas[
-                    pergunta_normalizada
-                ],
-                "expressao": "feliz", "origem": "local"
-            }
+    def responder_simulacao(self, pergunta):
+        if resposta := self.responder_conhecimento_local(pergunta):
+            return resposta
 
         return {
             "texto": (

@@ -127,7 +127,13 @@ def referencia_valida(valor):
 
 CONSULTAS_ESTADO = {tipo: re.compile(padrao) for tipo, padrao in {
     "bateria": (
-        r"(?:qual (?:e )?)?(?:o |a )?(?:nivel|percentual|porcentagem|estado) d[ae] (?:(?:sua|seu) )?(?:bateria|carga)|"
+        r"(?:qual (?:e )?(?:a )?|a )?sua (?:bateria|carga)(?: virtual)?|"
+        r"qual (?:e )?a (?:bateria|carga)(?: virtual)?(?: (?:do bibou|do robo))?|"
+        r"(?:em )?quantos por cento (?:esta|ta|ficou) (?:a |sua |a sua )?(?:bateria|carga)|"
+        r"(?:com )?(?:quanto|quanta|quantos por cento)(?: de)? (?:bateria|carga) "
+        r"(?:voce|o bibou) (?:ainda )?(?:tem|esta|ta|ficou)|"
+        r"(?:voce |o bibou )?(?:esta|ta|ficou) com (?:quanto|quanta|quantos por cento)(?: de)? (?:bateria|carga)|"
+        r"(?:qual (?:e )?)?(?:o |a )?(?:nivel|percentual|porcentagem|estado) d[ae] (?:(?:sua|seu) )?(?:bateria|carga)(?: virtual)?|"
         r"(?:quanto|quanta|quantos por cento|qual a porcentagem)(?: de)? (?:bateria|carga)"
         r"(?: (?:voce )?(?:tem|resta|sobrou|ainda tem))?|"
         r"como (?:esta|vai) (?:(?:a|sua|a sua) )?bateria|"
@@ -153,9 +159,10 @@ CONSULTAS_ESTADO = {tipo: re.compile(padrao) for tipo, padrao in {
     ),
     "internet": r"(?:voce )?(?:esta|ta) (?:conectado|conectada) (?:a |na )?internet",
     "estado": (
-        r"(?:qual (?:e )?)?(?:o )?(?:seu estado|estado do bibou|estado operacional(?: do bibou)?)"
-        r"(?: atual| operacional)?|"
-        r"como (?:voce )?esta (?:funcionando|operando)|"
+        r"(?:qual (?:e )?)?(?:o )?(?:(?:seu )?(?:estado|status) (?:virtual|operacional)(?: (?:do bibou|do robo|do simulador))?|"
+        r"seu (?:estado|status)|(?:estado|status) (?:do bibou|do robo|do simulador))|"
+        r"em que estado (?:voce )?(?:esta|ta)|"
+        r"como (?:voce )?(?:esta|ta) (?:funcionando|operando)|"
         r"(?:voce )?(?:esta|ta) (?:em movimento|parado|parada|movimentando|gesticulando|disponivel|operando)"
     )
 }.items()}
@@ -167,6 +174,7 @@ TEMPO_ATUAL = re.compile(
 INTRODUCAO_CONSULTA = re.compile(
     r"^(?:me |nos )?(?:dizer|falar|informar|mostrar|diga|informe|mostre|fala|fale) "
 )
+INTRODUCAO_ESTADO = re.compile(r"^(?:(?:eu )?(?:quero|gostaria de|preciso) saber|(?:voce )?sabe) ")
 
 
 def interpretar_consulta_operacional(mensagem):
@@ -174,9 +182,7 @@ def interpretar_consulta_operacional(mensagem):
     texto = " ".join(TEMPO_ATUAL.sub(" ", texto).split()).strip(" ,")
     texto = re.sub(r"^e\s*,\s*|^e\s+(?=(?:qual|quanto|como|voce|esta)\b)", "", texto)
     trecho = PEDIDO.sub("", texto)
-    consulta = INTRODUCAO_CONSULTA.sub("", trecho)
-    if consulta == trecho and PEDIDO.match(texto):
-        return None
+    consulta = INTRODUCAO_ESTADO.sub("", INTRODUCAO_CONSULTA.sub("", trecho))
     return next((tipo for tipo, padrao in CONSULTAS_ESTADO.items() if padrao.fullmatch(consulta)), None)
 
 

@@ -1,8 +1,12 @@
 
 from contextlib import nullcontext
+import json
 import os
+import re
+import sqlite3
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -22,10 +26,18 @@ from conversa import ConversaBibo, ESTILOS_CONVERSA
 from comandos import ACOES, interpretar_consulta_operacional, interpretar_intencao, referencia_valida
 from identidade import CAPACIDADES, LEMA, NOME, PERSONALIDADES, PERSONALIDADE_PADRAO, consulta_identidade
 from raciocinio import pedido_planejamento, pedido_reflexivo, refere_ao_robo
-from aprendizado import analisar, declaracao_privada
+from aprendizado import analisar, declaracao_privada, normalizar as normalizar_aprendizado, SENSIVEL
 from emojis import sem_emojis_bibou
 from controlador import ControladorBibo
 from esp32.esp32_virtual import ESP32Virtual
+from cerebro.armazenamento import ArmazenamentoBibo, CAMINHO_BANCO, COLECOES, FONTES_CONFIGURACAO, texto_valido
+from cerebro.contexto_memoria import consulta_memoria, historico_do_assunto, lembrancas_relevantes, metadados_validos
+from cerebro.contas_memoria import (
+    COOKIE, DURACAO_SESSAO, campos_perfil, criar_conta, encerrar_sessao, iniciar_sessao,
+    perfil_autenticado, senha_valida, usuario_valido
+)
+from cerebro.aprendizado_conta import decidir_proposta, id_registro, registrar_memoria_manual, registrar_propostas
+from cerebro.migracao_memoria import identificador, ler_memoria_python, migrar, simular_migracao, validar_categorias
 
 app = Flask(__name__)
 
@@ -40,13 +52,14 @@ ORIGENS_PERMITIDAS = [
 # Configurar CORS para a API
 CORS(
     app,
-    origins=ORIGENS_PERMITIDAS,
+    resources={r"^/api/(?!(?:armazenamento|conta)(?:/|$)).*": {"origins": ORIGENS_PERMITIDAS}},
     methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"]
 )
 
 # Inicializar o cerebro
 bibo = ConversaBibo()
+banco = ArmazenamentoBibo()
 controlador = ControladorBibo()
 controle_lock = controlador.esp32.estado_lock
 sessao_controle_ativa = None
@@ -55,7 +68,522 @@ sequencia_controle = 0
 ciclo_sessao = None
 DIRECOES_PERMITIDAS = ESP32Virtual.MOVIMENTOS_VALIDOS
 conversa_lock = threading.Lock()
+credenciais_lock = threading.Lock()
+tentativas_credenciais = []
+sessao_cerebro = uuid.uuid4().hex
 PASTA_INTERFACE = RAIZ_PROJETO / "bibo-os"
+
+
+def acesso_ao_banco_local():
+    hosts = {"localhost", "127.0.0.1", f"localhost:{PORTA_API}", f"127.0.0.1:{PORTA_API}"}
+    origem = request.headers.get("Origin")
+    return (request.remote_addr in ("127.0.0.1", "::1")
+            and request.host in hosts
+            and not any(campo in request.headers for campo in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"))
+            and request.headers.get("Sec-Fetch-Site") not in ("cross-site", "same-site")
+            and (origem is None or origem == request.host_url.rstrip("/")))
+
+
+def banco_ficticio_habilitado():
+    return (app.testing and app.config.get("BIBOU_TESTAR_MEMORIAS_PRIVADAS") is True
+            and Path(banco.caminho).resolve() != CAMINHO_BANCO.resolve())
+
+
+@app.after_request
+def evitar_cache_do_banco(resposta):
+    if request.path.startswith(("/api/armazenamento/", "/api/conta/")) or request.path == "/api/conversar":
+        resposta.headers["Cache-Control"] = "no-store"
+        resposta.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    return resposta
+
+
+def id_da_conta():
+    return perfil_autenticado(banco, request.cookies.get(COOKIE)) if acesso_ao_banco_local() else None
+
+
+def limitar_credenciais():
+    agora = time.monotonic()
+    with credenciais_lock:
+        tentativas_credenciais[:] = [anterior for anterior in tentativas_credenciais if agora - anterior < 60]
+        if len(tentativas_credenciais) >= 15:
+            return False
+        tentativas_credenciais.append(agora)
+    return True
+
+
+@app.post("/api/conta/<acao>")
+def credenciais_perfil(acao):
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "Abra o BIBOU pelo endereço da API local."}), 403
+    if acao == "sair":
+        if request.get_json(silent=True) != {}:
+            return jsonify({"erro": "Envie a confirmação em JSON."}), 400
+        encerrar_sessao(banco, request.cookies.get(COOKIE))
+        resposta = jsonify({"sessao_encerrada": True})
+        resposta.delete_cookie(COOKIE, path="/api", httponly=True, samesite="Strict")
+        return resposta
+    if acao not in ("criar", "entrar"):
+        return jsonify({"erro": "Operação desconhecida."}), 404
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict) or not usuario_valido(dados.get("usuario")) or not senha_valida(dados.get("senha")):
+        return jsonify({"erro": "Confira o usuário e use uma senha de 12 a 128 caracteres."}), 400
+    if not limitar_credenciais():
+        return jsonify({"erro": "Aguarde um minuto para tentar novamente."}), 429
+    if acao == "criar":
+        perfil = dados.get("perfil")
+        if dados.get("autorizado") is not True or not isinstance(perfil, dict):
+            return jsonify({"erro": "Autorize a criação do perfil."}), 400
+        try:
+            criado = criar_conta(banco, dados["usuario"], dados["senha"], perfil)
+        except ValueError as erro:
+            return jsonify({"erro": str(erro)}), 400
+        if not criado:
+            return jsonify({"erro": "Usuário indisponível."}), 409
+        return jsonify({"criado": True}), 201
+    token = iniciar_sessao(banco, dados["usuario"], dados["senha"], request.cookies.get(COOKIE))
+    if token is None:
+        return jsonify({"erro": "Usuário ou senha inválidos."}), 401
+    resposta = jsonify({"autenticado": True})
+    resposta.set_cookie(COOKIE, token, max_age=DURACAO_SESSAO, path="/api",
+                        httponly=True, samesite="Strict", secure=request.is_secure)
+    return resposta
+
+
+@app.route("/api/conta/perfil", methods=["GET", "PUT"])
+def conta_perfil():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.method == "PUT":
+        dados = request.get_json(silent=True)
+        if not isinstance(dados, dict):
+            return jsonify({"erro": "Informe os dados do perfil."}), 400
+        if dados.get("conta_esperada") != perfil_id:
+            return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+        try:
+            perfil = campos_perfil(dados)
+        except ValueError as erro:
+            return jsonify({"erro": str(erro)}), 400
+        return jsonify(banco.salvar("perfis", perfil, id_registro=perfil_id))
+    return jsonify(banco.obter("perfis", perfil_id))
+
+
+@app.route("/api/conta/memorias", methods=["GET", "POST"])
+@app.route("/api/conta/memorias/<registro_id>", methods=["PUT"])
+def conta_memorias(registro_id=None):
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.method in ("GET", "HEAD"):
+        if request.args.get("conta", perfil_id) != perfil_id:
+            return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+        return jsonify({"registros": banco.listar("memorias_individuais", perfil_id)})
+    dados = request.get_json(silent=True)
+    if (not isinstance(dados, dict) or dados.get("autorizado") is not True or not texto_valido(dados.get("texto"), 4000)
+        or declaracao_privada(dados["texto"]) or not metadados_validos(dados)):
+        return jsonify({"erro": "Informe e autorize uma memória válida."}), 400
+    if dados.get("conta_esperada") != perfil_id:
+        return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+    if registro_id:
+        atual = banco.obter("memorias_individuais", registro_id)
+        if atual is None or atual["perfil_id"] != perfil_id:
+            return jsonify({"erro": "Memória inexistente."}), 404
+    memoria = {campo: dados[campo] for campo in ("texto", "chave", "assuntos", "estado", "valido_ate") if campo in dados}
+    memoria.update(origem="manual", confirmada=True)
+    return jsonify(registrar_memoria_manual(banco, perfil_id, memoria, registro_id)), 200 if registro_id else 201
+
+
+@app.route("/api/conta/aprendizado", methods=["GET", "POST"])
+def conta_aprendizado():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.method in ("GET", "HEAD"):
+        if request.args.get("conta", perfil_id) != perfil_id:
+            return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+        propostas = [registro for registro in banco.listar("eventos", perfil_id, limite=-1)
+                     if registro["dados"].get("tipo") == "proposta_memoria"
+                     and registro["dados"].get("estado") == "pendente"]
+        return jsonify({"propostas": propostas[:50]})
+    dados = request.get_json(silent=True)
+    if isinstance(dados, dict) and "autorizar" in dados:
+        if type(dados["autorizar"]) is not bool or dados.get("conta_esperada") != perfil_id or dados.get("autorizado") is not True:
+            return jsonify({"erro": "Confirme a alteração de aprendizado."}), 400
+        registro = banco.obter("perfis", perfil_id)
+        campos = registro["dados"]
+        campos["aprendizado_autorizado"] = dados["autorizar"]
+        banco.salvar("perfis", campos, id_registro=perfil_id)
+        return jsonify({"aprendizado_autorizado": dados["autorizar"]})
+    if (not isinstance(dados, dict) or not texto_valido(dados.get("id"), 100)
+        or type(dados.get("aceitar")) is not bool):
+        return jsonify({"erro": "Selecione uma proposta válida."}), 400
+    if dados.get("conta_esperada") != perfil_id:
+        return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+    estado = decidir_proposta(banco, perfil_id, dados["id"], dados["aceitar"])
+    return jsonify({"estado": estado}) if estado else (jsonify({"erro": "Proposta inexistente."}), 404)
+
+
+@app.get("/api/conta/historico")
+def conta_historico():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.args.get("conta", perfil_id) != perfil_id:
+        return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+    return jsonify({"registros": list(reversed(banco.listar("historicos", perfil_id, 60)))})
+
+
+@app.route("/api/conta/arquivo", methods=["GET", "POST", "DELETE"])
+def conta_arquivo():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.method == "GET":
+        if request.args.get("conta", perfil_id) != perfil_id:
+            return jsonify({"erro": "A conta ativa mudou."}), 409
+        registros = banco.buscar_conta(perfil_id, request.args.get("q", "")[:120],
+                                       request.args.get("categoria", "todas"), 200)
+        return jsonify({"registros": registros, "total": len(registros)})
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict) or dados.get("conta_esperada") != perfil_id or dados.get("autorizado") is not True:
+        return jsonify({"erro": "Confirme a operação para sua própria conta."}), 400
+    if request.method == "DELETE":
+        if dados.get("acao") == "apagar_tudo":
+            conta = request.get_json(silent=True)
+            usuario = None
+            with banco.transacao() as conexao:
+                usuario = conexao.execute("SELECT usuario, senha_hash FROM contas WHERE perfil_id = ?", (perfil_id,)).fetchone()
+            from werkzeug.security import check_password_hash
+            if (conta.get("confirmacao") != "APAGAR MINHA CONTA" or not usuario
+                or not isinstance(conta.get("senha"), str) or not check_password_hash(usuario["senha_hash"], conta["senha"])):
+                return jsonify({"erro": "Confirme a exclusão da conta com sua senha."}), 400
+            with banco.transacao(escrita=True) as conexao:
+                for colecao in COLECOES:
+                    conexao.execute(f"DELETE FROM {colecao} WHERE perfil_id = ?", (perfil_id,))
+                conexao.execute("DELETE FROM sessoes_perfil WHERE perfil_id = ?", (perfil_id,))
+                conexao.execute("DELETE FROM contas WHERE perfil_id = ?", (perfil_id,))
+                conexao.execute("DELETE FROM perfis WHERE id = ?", (perfil_id,))
+            resposta = jsonify({"apagada": True})
+            resposta.delete_cookie(COOKIE, path="/api", httponly=True, samesite="Strict")
+            return resposta
+        colecao, registro_id = dados.get("colecao"), dados.get("id")
+        if colecao == "perfis":
+            return jsonify({"erro": "Edite ou encerre a conta pela página Pessoas."}), 400
+        if not isinstance(registro_id, str) or colecao not in COLECOES:
+            return jsonify({"erro": "Registro inválido."}), 400
+        return jsonify({"excluido": banco.excluir(colecao, registro_id, perfil_id)})
+    acao = dados.get("acao")
+    if acao == "exportar":
+        resultado = {"perfil": banco.obter("perfis", perfil_id)}
+        for colecao in ("memorias_individuais", "aprendizados", "eventos", "historicos", "preferencias"):
+            resultado[colecao] = banco.listar(colecao, perfil_id, limite=-1) if COLECOES[colecao] != "global" else []
+            if colecao == "preferencias":
+                resultado[colecao] = [item for item in banco.listar(colecao, limite=-1) if item["perfil_id"] == perfil_id]
+        return jsonify(resultado)
+    if acao == "backup":
+        nome = banco.backup(PASTA_CEREBRO / "backups")
+        return jsonify({"backup": nome})
+    if acao == "restaurar":
+        nome = dados.get("backup")
+        if not isinstance(nome, str) or not re.fullmatch(r"bibou-[0-9]{8}T[0-9]{12}Z\.sqlite3", nome) or dados.get("confirmacao") != "RESTAURAR":
+            return jsonify({"erro": "Selecione um backup local e confirme a restauração."}), 400
+        pasta = (PASTA_CEREBRO / "backups").resolve()
+        origem_path = (pasta / nome).resolve()
+        if origem_path.parent != pasta or not origem_path.is_file():
+            return jsonify({"erro": "Backup local não encontrado."}), 404
+        origem = sqlite3.connect(origem_path)
+        try:
+            if origem.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                return jsonify({"erro": "O backup está corrompido."}), 400
+            ids = {linha[0] for linha in origem.execute("SELECT id FROM perfis")}
+            if perfil_id not in ids:
+                return jsonify({"erro": "O backup não contém esta conta."}), 400
+            banco.backup(pasta)
+            destino = sqlite3.connect(banco.caminho)
+            try:
+                origem.backup(destino)
+            finally:
+                destino.close()
+        finally:
+            origem.close()
+        return jsonify({"restaurado": True})
+    if acao == "revogar":
+        if dados.get("permissao") not in ("historico", "aprendizado"):
+            return jsonify({"erro": "Permissão inválida."}), 400
+        registro = banco.obter("perfis", perfil_id)
+        campos = registro["dados"]
+        chave = "historico_autorizado" if dados["permissao"] == "historico" else "aprendizado_autorizado"
+        campos[chave] = False
+        banco.salvar("perfis", campos, id_registro=perfil_id)
+        return jsonify({"revogado": True})
+    return jsonify({"erro": "Operação desconhecida."}), 400
+
+
+@app.route("/api/conta/backups", methods=["GET", "POST", "PUT"])
+def conta_backups():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    pasta = (PASTA_CEREBRO / "backups").resolve()
+    if request.method == "GET":
+        itens = []
+        for arquivo in sorted(pasta.glob("bibou-*.sqlite3"), reverse=True) if pasta.exists() else []:
+            if not re.fullmatch(r"bibou-[0-9]{8}T[0-9]{12}Z\.sqlite3", arquivo.name):
+                continue
+            try:
+                conexao = sqlite3.connect(f"file:{arquivo.as_posix()}?mode=ro", uri=True)
+                integridade = conexao.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                possui_conta = bool(conexao.execute("SELECT 1 FROM perfis WHERE id = ?", (perfil_id,)).fetchone())
+                conexao.close()
+                itens.append({"nome": arquivo.name, "integridade": integridade, "propria_conta": possui_conta})
+            except sqlite3.Error:
+                itens.append({"nome": arquivo.name, "integridade": False, "propria_conta": False})
+        return jsonify({"backups": itens})
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict) or dados.get("conta_esperada") != perfil_id or dados.get("autorizado") is not True:
+        return jsonify({"erro": "Confirme esta operação na sua conta."}), 400
+    if request.method == "POST":
+        return jsonify({"backup": banco.backup(pasta)}), 201
+    nome = dados.get("backup")
+    if (dados.get("confirmacao") != "RESTAURAR" or not isinstance(nome, str)
+        or not re.fullmatch(r"bibou-[0-9]{8}T[0-9]{12}Z\.sqlite3", nome)):
+        return jsonify({"erro": "Confirme a restauração de um backup local."}), 400
+    origem_path = (pasta / nome).resolve()
+    if origem_path.parent != pasta or not origem_path.is_file():
+        return jsonify({"erro": "Backup não encontrado."}), 404
+    origem = sqlite3.connect(f"file:{origem_path.as_posix()}?mode=ro", uri=True)
+    try:
+        if origem.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            return jsonify({"erro": "Backup corrompido."}), 400
+        if not origem.execute("SELECT 1 FROM perfis WHERE id = ?", (perfil_id,)).fetchone():
+            return jsonify({"erro": "O backup não contém a conta autenticada."}), 400
+        banco.backup(pasta)
+        destino = sqlite3.connect(banco.caminho)
+        try:
+            origem.backup(destino)
+        finally:
+            destino.close()
+    finally:
+        origem.close()
+    resposta = jsonify({"restaurado": True})
+    resposta.delete_cookie(COOKIE, path="/api", httponly=True, samesite="Strict")
+    return resposta
+
+
+@app.route("/api/conta/eventos", methods=["GET", "POST"])
+def conta_eventos():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    if request.method == "GET":
+        query = request.args.get("q", "")[:120]
+        return jsonify({"registros": banco.buscar_conta(perfil_id, query, "eventos", 100)})
+    dados = request.get_json(silent=True)
+    if (not isinstance(dados, dict) or dados.get("conta_esperada") != perfil_id
+        or dados.get("autorizado") is not True or dados.get("confirmada") is not True
+        or not texto_valido(dados.get("titulo"), 160) or not texto_valido(dados.get("descricao"), 2000)
+        or dados.get("categoria") not in ("passado", "plano", "hipotese")):
+        return jsonify({"erro": "Confirme título, descrição e categoria do acontecimento."}), 400
+    if declaracao_privada(dados["descricao"]):
+        return jsonify({"erro": "Este conteúdo não pode ser salvo como memória."}), 400
+    evento = {"tipo": "evento_pessoal", "titulo": dados["titulo"], "descricao": dados["descricao"],
+              "categoria": dados["categoria"], "origem": "conta_autenticada", "confirmada": True}
+    registro = banco.salvar("eventos", evento, perfil_id)
+    return jsonify(registro), 201
+
+
+CHAVES_CONFIGURACAO = {"nome", "modo", "sons", "notificacoes", "animacoes", "intensidade"}
+
+
+@app.route("/api/armazenamento/configuracao", methods=["GET", "PUT"])
+def configuracao_persistente():
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "Use a API local do BIBOU."}), 403
+    fonte = "bibou_os_configuracoes_v1"
+    if request.method in ("GET", "HEAD"):
+        if not Path(banco.caminho).is_file():
+            return jsonify({"configuracao": {}})
+        registros = banco.listar("preferencias", limite=-1, publicos=True)
+        return jsonify({"configuracao": {item["dados"]["chave"]: item["dados"]["valor"] for item in reversed(registros)
+                                         if item["dados"].get("fonte") == fonte
+                                         and item["dados"]["chave"] in CHAVES_CONFIGURACAO}})
+    if id_da_conta() is None:
+        return jsonify({"erro": "Entre em uma conta local para gravar a configuração central."}), 401
+    dados = request.get_json(silent=True)
+    if (not isinstance(dados, dict) or dados.keys() != CHAVES_CONFIGURACAO
+        or not texto_valido(dados["nome"], 60) or dados["modo"] not in ("wifi", "bluetooth", "automatico")
+        or any(type(dados[chave]) is not bool for chave in ("sons", "notificacoes", "animacoes"))
+        or type(dados["intensidade"]) is not int or not 0 <= dados["intensidade"] <= 100):
+        return jsonify({"erro": "Confira os valores da configuração."}), 400
+    with banco.transacao(escrita=True) as conexao:
+        for chave, valor in dados.items():
+            banco.gravar(conexao, "preferencias", {"chave": chave, "valor": valor, "fonte": fonte,
+                                                  "origem": "configuracao_manual", "confirmada": True},
+                         id_registro=identificador(fonte, chave))
+    return jsonify({"configuracao": dados})
+
+
+@app.post("/api/conta/importar")
+def importar_conta():
+    perfil_id = id_da_conta()
+    if perfil_id is None:
+        return jsonify({"erro": "Entre na sua conta do BIBOU."}), 401
+    request.max_content_length = 1024 * 1024
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict) or dados.get("autorizado") is not True:
+        return jsonify({"erro": "Confirme a cópia para sua conta."}), 400
+    if dados.get("conta_esperada") != perfil_id:
+        return jsonify({"erro": "A conta ativa mudou. Abra novamente a página."}), 409
+    fontes = dados.get("categorias")
+    if not isinstance(fontes, dict) or not fontes or fontes.keys() - {"cadastro", "memorias", "historico"}:
+        return jsonify({"erro": "Selecione as categorias que deseja copiar."}), 400
+    try:
+        inseridos = dict.fromkeys(fontes, 0)
+        with banco.transacao(escrita=True) as conexao:
+            for categoria, itens in fontes.items():
+                if categoria == "cadastro":
+                    campos = {"apelido", "cor", "preferencias", "avatar", "estilo"}
+                    if not isinstance(itens, dict) or itens.keys() - campos:
+                        raise ValueError()
+                    linha = conexao.execute("SELECT dados FROM perfis WHERE id = ?", (perfil_id,)).fetchone()
+                    anteriores = json.loads(linha["dados"])
+                    perfil = campos_perfil({**anteriores, **itens})
+                    if any(perfil.get(chave) != anteriores.get(chave) for chave in itens):
+                        banco.gravar(conexao, "perfis", perfil, id_registro=perfil_id)
+                        inseridos[categoria] = 1
+                    continue
+                if not isinstance(itens, list) or len(itens) > 1000:
+                    raise ValueError()
+                colecao = "historicos" if categoria == "historico" else "memorias_individuais"
+                for posicao, item in enumerate(itens):
+                    if not isinstance(item, dict) or not texto_valido(item.get("texto"), 4000):
+                        raise ValueError()
+                    if declaracao_privada(item["texto"]):
+                        continue
+                    registro = {"texto": item["texto"], "origem_registro": "copia_autorizada"}
+                    if categoria == "historico":
+                        registro["role"] = {"user": "user", "bot": "model"}.get(item.get("autor"))
+                        registro["hora_original"] = item.get("hora") if isinstance(item.get("hora"), str) else None
+                        chave = id_registro("importado", perfil_id, categoria, posicao, registro)
+                    else:
+                        registro["confirmada"] = True
+                        chave = id_registro("importado", perfil_id, categoria, item["texto"])
+                    _, novo = banco.gravar(conexao, colecao, registro, perfil_id, chave, somente_novo=True)
+                    inseridos[categoria] += int(novo)
+    except (ValueError, TypeError):
+        return jsonify({"erro": "A cópia foi cancelada porque havia registros inválidos."}), 400
+    return jsonify({"inseridos": inseridos})
+
+
+@app.errorhandler(sqlite3.Error)
+def erro_banco(erro):
+    if isinstance(erro, sqlite3.IntegrityError):
+        return jsonify({"erro": "Verifique o perfil associado ao registro."}), 400
+    return jsonify({"erro": "Banco local indisponível."}), 503
+
+
+@app.route("/api/armazenamento/<colecao>", methods=["GET", "POST"])
+@app.route("/api/armazenamento/<colecao>/<id_registro>", methods=["GET", "PUT", "DELETE"])
+def armazenamento(colecao, id_registro=None):
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "O banco só aceita acesso local."}), 403
+    if colecao not in COLECOES:
+        return jsonify({"erro": "Coleção desconhecida."}), 404
+    publicos = not banco_ficticio_habilitado()
+    if publicos and colecao not in ("memorias_gerais", "preferencias"):
+        return jsonify({"erro": "Esta coleção exige autenticação individual."}), 403
+    try:
+        if request.method == "DELETE":
+            perfil_id = id_da_conta()
+            if perfil_id is None or colecao != "memorias_gerais":
+                return jsonify({"erro": "Entre em uma conta para excluir esta memória."}), 401
+            removido = banco.excluir(colecao, id_registro, perfil_id)
+            return jsonify({"excluido": removido})
+        if request.method in ("GET", "HEAD"):
+            if id_registro is not None:
+                registro = banco.obter(colecao, id_registro, publicos=publicos)
+                return jsonify(registro) if registro else (jsonify({"erro": "Registro inexistente."}), 404)
+            perfil_id = request.args.get("perfil_id")
+            if COLECOES[colecao] == "individual" and not perfil_id:
+                raise ValueError("Informe o perfil para listar memórias individuais.")
+            limite = int(request.args.get("limite", 100))
+            cursor = request.args.get("antes_de")
+            if not 1 <= limite <= 500 or (cursor is not None and int(cursor) < 1):
+                raise ValueError("Paginação inválida.")
+            registros = banco.listar(colecao, perfil_id, limite + 1, int(cursor) if cursor else None, publicos=publicos)
+            return jsonify({"registros": registros[:limite],
+                            "antes_de": registros[limite - 1]["ordem"] if len(registros) > limite else None})
+
+        dados = request.get_json(silent=True)
+        if not isinstance(dados, dict) or dados.keys() - {"dados", "perfil_id"}:
+            raise ValueError("Envie os dados do registro em JSON.")
+        if publicos:
+            campos = dados.get("dados")
+            if (colecao != "memorias_gerais" or not isinstance(campos, dict)
+                or campos.get("contexto_publico") is not True
+                or campos.keys() - {"texto", "contexto_publico", "chave", "assuntos", "estado", "valido_ate"}
+                or not texto_valido(campos.get("texto"), 4000)
+                or SENSIVEL.search(normalizar_aprendizado(campos["texto"]))):
+                return jsonify({"erro": "Autorize apenas uma memória geral sem dados privados."}), 403
+            if not metadados_validos(campos):
+                return jsonify({"erro": "Chave, assuntos, estado ou validade inválidos."}), 400
+            if id_registro is not None and not banco.obter(colecao, id_registro, publicos=True):
+                return jsonify({"erro": "Registre uma nova memória geral para autorizar o uso em conversa."}), 404
+        registro = banco.salvar(colecao, dados.get("dados"), dados.get("perfil_id"), id_registro)
+        return jsonify(registro), 201 if request.method == "POST" else 200
+    except (ValueError, RecursionError):
+        return jsonify({"erro": "Registro, escopo ou parâmetros inválidos."}), 400
+
+
+@app.post("/api/armazenamento/migrar")
+def migrar_armazenamento():
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "O banco só aceita acesso local."}), 403
+    if request.content_length is not None and request.content_length > 8 * 1024 * 1024:
+        return jsonify({"erro": "A cópia excede 8 MiB."}), 413
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict) or dados.get("autorizado") is not True:
+        return jsonify({"erro": "Confirme a cópia antes de migrar os dados."}), 400
+    incluir_python = dados.get("incluir_python", False)
+    if type(incluir_python) is not bool:
+        return jsonify({"erro": "Seleção de origem inválida."}), 400
+    try:
+        categorias = dados.get("categorias")
+        if "categorias" in dados:
+            selecao = validar_categorias(categorias)
+            incluir_python = "memoria_python" in selecao
+        if not banco_ficticio_habilitado():
+            fontes = dados.get("navegador", {})
+            if (categorias != ["preferencias_navegador"] or incluir_python
+                or not isinstance(fontes, dict) or not fontes.keys() <= set(FONTES_CONFIGURACAO)):
+                return jsonify({"erro": "A cópia de dados pessoais está bloqueada nesta etapa."}), 403
+        resultado = migrar(banco, dados.get("navegador", {}), autorizado=True,
+                           arquivo_python=PASTA_CEREBRO / "dados_memoria.json" if incluir_python else None,
+                           categorias=categorias)
+    except (ValueError, OSError, TypeError, RecursionError):
+        return jsonify({"erro": "Não foi possível copiar as fontes. Revise o formato dos dados originais."}), 400
+    return jsonify(resultado)
+
+
+@app.get("/api/armazenamento/previa-migracao")
+def previa_migracao():
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "A prévia só aceita acesso local."}), 403
+    try:
+        total = len(ler_memoria_python(PASTA_CEREBRO / "dados_memoria.json"))
+    except (ValueError, OSError, RecursionError):
+        return jsonify({"erro": "Não foi possível contar os registros do JSON do cérebro."}), 400
+    return jsonify({"memoria_python": total, **({} if banco_ficticio_habilitado()
+                    else {"categorias_permitidas": ["preferencias_navegador"]})})
+
+
+@app.post("/api/armazenamento/testar-migracao")
+def testar_migracao():
+    if not acesso_ao_banco_local():
+        return jsonify({"erro": "Abra a página pelo endereço da API local para executar o teste."}), 403
+    if not request.is_json or request.get_json(silent=True) != {}:
+        return jsonify({"erro": "O teste só usa os dados fictícios incluídos no programa."}), 400
+    return jsonify(simular_migracao(PASTA_CEREBRO))
 
 
 @app.get("/")
@@ -182,6 +710,38 @@ def conversar():
             "expressao": "calmo", "origem": "privacidade"
         })
 
+    perfil_real = None
+    usar_conta = dados.get("usar_perfil_autenticado", False)
+    if type(usar_conta) is not bool:
+        return jsonify({"erro": "Seleção de conta inválida."}), 400
+    if usar_conta:
+        perfil_real = id_da_conta()
+        if perfil_real is None:
+            return jsonify({"erro": "Entre na sua conta para acessar a memória."}), 401
+        if {"perfil", "perfil_id", "aprendizado"}.intersection(dados):
+            return jsonify({"erro": "O perfil da conta é definido pela autenticação."}), 400
+        if dados.get("conta_esperada") != perfil_real:
+            return jsonify({"erro": "A conta ativa mudou. Abra novamente a conversa da conta."}), 409
+
+    def responder_turno(resposta):
+        if perfil_real is not None:
+            try:
+                banco.registrar_conversa(perfil_real, mensagem, resposta, sessao=sessao_cerebro,
+                                         exigir_autorizacao=True)
+            except sqlite3.Error:
+                resposta["aviso_historico"] = "O cérebro respondeu, mas o histórico não pôde ser salvo no SQLite."
+        return jsonify(resposta)
+    perfil_central = perfil_real
+    if "perfil_id" in dados:
+        if not acesso_ao_banco_local():
+            return jsonify({"erro": "O banco só aceita acesso local."}), 403
+        if not banco_ficticio_habilitado():
+            return jsonify({"erro": "Memórias por perfil exigem autenticação individual."}), 403
+        perfil_central = dados["perfil_id"]
+        contexto_manual = {"perfil", "historico", "memoria_geral", "aprendizado", "referencia_comando"}
+        if not texto_valido(perfil_central, 100) or contexto_manual.intersection(dados):
+            return jsonify({"erro": "Informe somente o identificador para selecionar o contexto armazenado."}), 400
+
     texto_comando = sem_emojis_bibou(mensagem)
     consulta_operacional = interpretar_consulta_operacional(texto_comando)
     reflexivo = not consulta_operacional and pedido_reflexivo(texto_comando)
@@ -193,7 +753,7 @@ def conversar():
     else:
         tipo, acoes = interpretar_intencao(texto_comando, dados.get("referencia_comando"))
     if (tipo, acoes) == ("executar", ["parar"]):
-        return jsonify(executar_acoes(["parar"], "local"))
+        return responder_turno(executar_acoes(["parar"], "local"))
     if dados.get("somente_parada") is True:
         return jsonify({
             "erro": "Há uma resposta em andamento. Para interromper o movimento, envie Pare.",
@@ -202,6 +762,16 @@ def conversar():
 
     historico = dados.get("historico")
     perfil = dados.get("perfil")
+    contexto_local = dados.get("contexto_local", False)
+    if type(contexto_local) is not bool:
+        return jsonify({"erro": "Modo de contexto inválido."}), 400
+    consultar_sqlite = contexto_local or perfil_central is not None
+    teste_contexto_online = app.testing and app.config.get("BIBOU_TESTAR_CONTEXTO_ONLINE") is True
+    contexto_local = (not teste_contexto_online or contexto_local or perfil_central is not None
+                      or "Origin" in request.headers or "Sec-Fetch-Site" in request.headers)
+    navegador_offline = dados.get("navegador_offline", False)
+    if type(navegador_offline) is not bool:
+        return jsonify({"erro": "Estado do navegador invalido."}), 400
     memoria_geral = dados.get("memoria_geral", [])
     aprender = dados.get("aprendizado", False)
     if type(aprender) is not bool or (aprender and not isinstance(perfil, dict)):
@@ -239,12 +809,11 @@ def conversar():
     ):
         return jsonify({"erro": "Historico invalido."}), 400
     if historico is not None:
-        historico = [item for item in historico if not declaracao_privada(item["texto"])
-                     and not (item["role"] == "model" and item.get("origem") == "contingencia")]
+        historico = [item for item in historico if not declaracao_privada(item["texto"])]
 
     origem_interpretacao = "local"
     geracao_consulta = None
-    if tipo == "complexo":
+    if tipo == "complexo" and not navegador_offline:
         ia = bibo.inteligencia.ia_gemini
         if ia and os.getenv("BIBOU_GEMINI_COMANDOS", "").strip() == "1":
             with controle_lock:
@@ -255,9 +824,9 @@ def conversar():
             if referencia_valida(proposta) and all(acao in catalogo for acao in proposta):
                 tipo, acoes, origem_interpretacao = "executar", proposta, "gemini"
     if tipo == "executar":
-        return jsonify(executar_acoes(acoes, origem_interpretacao, geracao_consulta))
+        return responder_turno(executar_acoes(acoes, origem_interpretacao, geracao_consulta))
     if tipo != "conversa":
-        return jsonify(responder_intencao_local(tipo))
+        return responder_turno(responder_intencao_local(tipo))
 
     # Filtrar apenas o contexto enviado, sem alterar as lembrancas salvas.
     memoria_geral = [item for item in memoria_geral if not declaracao_privada(item)]
@@ -268,14 +837,70 @@ def conversar():
             perfil["memorias"] = [item for item in dados["perfil"]["memorias"]
                                   if not declaracao_privada(item)]
 
-    with conversa_lock if historico is None else nullcontext():
+    with conversa_lock if perfil_central is not None else nullcontext():
+        lembrancas = []
+        if consultar_sqlite and acesso_ao_banco_local() and Path(banco.caminho).is_file():
+            try:
+                publicas = banco.listar("memorias_gerais", publicos=True, limite=-1)
+            except sqlite3.Error:
+                publicas = []
+            lembrancas = lembrancas_relevantes(mensagem, [
+                item for item in publicas if not declaracao_privada(item["dados"]["texto"])
+            ])
+        if perfil_central is not None:
+            registro = banco.obter("perfis", perfil_central)
+            if registro is None:
+                return jsonify({"erro": "Perfil inexistente no banco local."}), 404
+            campos = registro["dados"]
+            perfil = {campo: campos[campo] for campo in ("nome", "apelido", "cor", "preferencias")
+                      if texto_valido(campos.get(campo), 350 if campo == "preferencias" else 60)
+                      and not declaracao_privada(campos[campo])}
+            individuais = (banco.listar("memorias_individuais", perfil_central, limite=-1)
+                           + banco.listar("aprendizados", perfil_central, limite=-1))
+            lembrancas = lembrancas_relevantes(mensagem, [
+                item for item in individuais if not declaracao_privada(item["dados"]["texto"])
+            ]) or lembrancas
+            if perfil_real is None:
+                historico = [registro["dados"] for registro in reversed(banco.listar("historicos", perfil_central, 12))
+                             if registro["dados"].get("sessao") == sessao_cerebro
+                             and not declaracao_privada(registro["dados"]["texto"])]
+            else:
+                aprender = campos.get("aprendizado_autorizado") is True
+                if campos.get("historico_autorizado") is True:
+                    historico = [
+                        {"role": item["dados"]["role"],
+                         "texto": item["dados"]["texto"]}
+                        for item in reversed(
+                            banco.listar("historicos", perfil_central, 12)
+                        )
+                        if item["dados"].get("role") in ("user", "model")
+                        and isinstance(item["dados"].get("texto"), str)
+                        and not declaracao_privada(item["dados"]["texto"])
+                    ]
+            preferencias = {item["dados"]["chave"]: item["dados"]["valor"]
+                            for item in reversed(banco.listar("preferencias", perfil_central))}
+            estilo_salvo = preferencias.get("estilo", campos.get("estilo"))
+            personalidade_salva = preferencias.get("personalidade")
+            if "estilo" not in dados and isinstance(estilo_salvo, str) and estilo_salvo in ESTILOS_CONVERSA:
+                estilo = estilo_salvo
+            if ("personalidade" not in dados and isinstance(personalidade_salva, str)
+                and personalidade_salva in PERSONALIDADES):
+                personalidade = personalidade_salva
         descoberta = analisar(mensagem)
         fatos = descoberta["fatos"] if aprender else []
+        if perfil_real is not None:
+            registrar_propostas(banco, perfil_real, fatos)
+            fatos = []
         observacao = (estado_para_raciocinio()
                       if refere_ao_robo(texto_comando) or pedido_planejamento(texto_comando) else None)
+        historico = historico or []
         resposta = bibo.responder(mensagem, historico=historico, estilo=estilo, perfil=perfil,
                                   memoria_geral=memoria_geral, fatos=fatos, estado=observacao,
-                                  tom_personalidade=personalidade, origem_entrada=origem_entrada)
+                                  tom_personalidade=personalidade, origem_entrada=origem_entrada,
+                                  navegador_offline=navegador_offline,
+                                  contexto_local=contexto_local,
+                                  contexto_assunto=historico_do_assunto(mensagem, historico) if contexto_local else None,
+                                  lembrancas=lembrancas, consulta_lembrancas=consulta_memoria(mensagem))
         if fatos:
             resposta.setdefault("aprendizado", fatos)
         if descoberta["propostas"]:
@@ -287,7 +912,9 @@ def conversar():
                     "sistema": "rosto", "acao": expressao, "parametros": {"origem": "conversa"}
                 })
                 resposta["expressao"] = controlador.esp32.consultar_estado()["expressao"]
-    return jsonify(resposta)
+        if perfil_central is not None and perfil_real is None:
+            banco.registrar_conversa(perfil_central, mensagem, resposta, sessao=sessao_cerebro)
+    return responder_turno(resposta)
 
 
 def estado_para_raciocinio():

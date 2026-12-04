@@ -67,6 +67,42 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("cancelarMemoriaGeral").addEventListener("click", limpar);
 
+  $("formMemoriaDuradoura").addEventListener("submit", async evento => {
+    evento.preventDefault();
+    const formulario = evento.currentTarget;
+    const botaoSalvar = formulario.querySelector("button");
+    const avisoDuradouro = $("avisoMemoriaDuradoura");
+    const chave = $("chaveMemoriaDuradoura").value.trim();
+    const textoGeral = $("textoMemoriaDuradoura").value.trim();
+    const validade = $("validadeMemoriaDuradoura").value;
+    const url = window.BibouEstado.url("armazenamento/memorias_gerais");
+    if (!chave || !textoGeral) {
+      avisoDuradouro.textContent = "Preencha a chave e a informação geral.";
+      return;
+    }
+    if (new URL(url).origin !== window.location.origin) {
+      avisoDuradouro.textContent = "Abra a página Memória pelo endereço da API local.";
+      return;
+    }
+    botaoSalvar.disabled = true;
+    try {
+      const resposta = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dados: {
+          chave, texto: textoGeral, contexto_publico: true, ...(validade && { valido_ate: validade })
+        } })
+      });
+      if (!resposta.ok) throw new Error();
+      formulario.reset();
+      avisoDuradouro.textContent = "Memória geral autorizada e salva no SQLite.";
+    } catch {
+      avisoDuradouro.textContent = "A gravação não foi confirmada. Confira a API local e use apenas informações gerais.";
+    } finally {
+      botaoSalvar.disabled = false;
+    }
+  });
+
   $("confirmarCriadoras").addEventListener("click", () => {
     const registro = texto.value.trim();
     if (!registro || /^criadoras\s*:\s*$/i.test(registro)) {

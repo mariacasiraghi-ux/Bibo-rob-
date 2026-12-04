@@ -46,36 +46,67 @@ def variar(opcoes, historico):
     return next((opcao for opcao in opcoes if opcao not in recentes), opcoes[0])
 
 
-def continuidade_local(mensagem, historico, tom):
+def continuidade_local(mensagem, historico, tom, perceber_sinal):
     texto = normalizar_identidade(mensagem)
     if texto in ("obrigado", "obrigada", "muito obrigado", "muito obrigada", "valeu", "brigado", "brigada"):
         return variar(CORTESIAS["obrigado"][tom], historico)
     if texto in ("tchau", "ate logo", "ate mais", "ate a proxima", "tenho que ir"):
         return variar(CORTESIAS["tchau"][tom], historico)
-    if len(historico) >= 2 and historico[-1]["role"] == "model" and historico[-2]["role"] == "user":
-        convite = normalizar_identidade(historico[-1]["texto"])
+    if (len(historico) >= 2 and historico[-1]["role"] == "model"
+        and historico[-1].get("origem") != "contingencia" and historico[-2]["role"] == "user"):
         noticia = normalizar_identidade(historico[-2]["texto"])
         nota_inesperada = re.fullmatch(
             r"(?:foi (?:descobrir|ver|saber) que )?(?:eu )?"
             r"(?:tirei|consegui|recebi) (?:uma )?nota (?:melhor|mais alta) (?:do )?que (?:eu )?(?:esperava|imaginava)",
             texto
         )
-        if (nota_inesperada and re.search(r"\bpassei na prova\b", noticia)
-            and convite.endswith(("qual foi a melhor parte", "quer me contar como foi", "quer contar como foi"))):
+        if nota_inesperada and re.search(r"\bpassei na (?:prova|avaliacao|exame)\b", noticia):
             return {
                 "carinhoso": "Que surpresa boa! Passar na prova e ainda tirar uma nota melhor do que esperava d\u00e1 dois motivos para comemorar.",
                 "divertido": "A prova ainda veio com b\u00f4nus: al\u00e9m de passar, sua nota superou a expectativa! [[bibou:feliz]]",
                 "curioso": "Que boa surpresa! Voc\u00ea passou e ainda ficou acima do que esperava. Vale guardar o que funcionou na sua prepara\u00e7\u00e3o.",
                 "tranquilo": "Que boa surpresa receber uma nota melhor do que esperava. Vale aproveitar esse momento."
             }[tom]
+        # Retomadas explícitas podem continuar uma reação que terminou em ponto final.
+        if re.match(r"^(?:e (?:ainda|tambem|depois)|alem disso|depois disso|o melhor (?:foi|e) que|"
+                    r"o pior (?:foi|e) que|foi ai que|por isso)\b", texto):
+            sinal = perceber_sinal(historico[-2]["texto"], [])
+            return {
+                "alegria": "E esse detalhe faz parte da boa notícia que você contou. O que mais marcou você?",
+                "curiosidade": "Esse detalhe ajuda a entender sua descoberta. Podemos explorar o que ele muda.",
+                "preocupacao": "Entendi como isso se liga à sua preocupação. Podemos ir por partes.",
+                "tristeza": "Entendi, isso faz parte do que você estava contando. Pode continuar no seu ritmo.",
+                "frustracao": "Esse detalhe ajuda a entender onde ficou difícil. Podemos pensar no próximo passo.",
+                "empolgacao": "Entendi, é mais uma parte do que te deixou com vontade de começar.",
+                "surpresa": "Esse detalhe ajuda a entender por que a situação te surpreendeu."
+            }.get(sinal)
     # Uma resposta curta só retoma o último convite conhecido do BIBOU.
-    if texto in ("sim", "quero", "quero sim", "claro", "pode ser") and historico and historico[-1]["role"] == "model":
+    if (texto in ("sim", "quero", "quero sim", "claro", "pode ser") and historico
+        and historico[-1]["role"] == "model" and historico[-1].get("origem") != "contingencia"):
         anterior = normalizar_identidade(historico[-1]["texto"])
         if anterior.endswith(("quer me contar como foi", "quer contar como foi")):
             return "Pode contar do seu jeito. Comece pela parte que mais marcou voc\u00ea."
         if anterior.endswith(("em que ponto ficou travado", "qual parte voce mais quer entender")):
             return "Me diga onde travou ou o que voc\u00ea j\u00e1 tentou. Da\u00ed seguimos um passo de cada vez."
     return None
+
+
+def texto_contingencia(mensagem, motivo):
+    texto = normalizar_identidade(mensagem)
+    if motivo == "ocupado":
+        return "Estou terminando outra resposta. Pode tentar de novo em instantes?"
+    if motivo in ("falha_conexao", "navegador_offline"):
+        aviso = "Estou sem acesso à minha inteligência online agora."
+    elif motivo == "sem_configuracao":
+        aviso = "Minha inteligência online ainda precisa ser configurada."
+    else:
+        aviso = "Não consegui usar minha inteligência online para responder agora."
+
+    if re.fullmatch(r"(?:sim|quero(?: sim)?|claro|pode ser|isso|e isso|como assim)", texto):
+        return "Pode me dizer o que você quer retomar?"
+    if mensagem.rstrip().endswith("?") or re.match(r"^(?:por que|o que|como|qual|quais|quando|onde|quem|quanto)\b", texto):
+        return f"{aviso} Posso tentar responder a essa pergunta quando o acesso voltar."
+    return f"{aviso} Posso continuar com conversas simples e consultas ao meu estado virtual."
 
 
 ROTULO_ARTIFICIAL = re.compile(

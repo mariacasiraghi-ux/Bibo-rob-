@@ -33,6 +33,29 @@ INSTRUCAO_EMOJIS = (
     + ", ".join(EMOJIS_BIBOU)
     + ". "
 )
+LIMITE_HISTORICO_BYTES = 6000
+LIMITE_MEMORIA_BYTES = 3500
+
+
+def memoria_para_prompt(memoria):
+    if not memoria:
+        return None
+    perfil = memoria.get("perfil_ativo", {})
+    limitado = {"geral": [], "perfil_ativo": {campo: valor[:350] for campo, valor in perfil.items()
+                                               if campo != "memorias" and isinstance(valor, str)}}
+    if "memorias" in perfil:
+        limitado["perfil_ativo"]["memorias"] = []
+    for itens, destino in ((perfil.get("memorias", []), limitado["perfil_ativo"].get("memorias", [])),
+                           (memoria.get("geral", []), limitado["geral"])):
+        for item in itens:
+            if not isinstance(item, str):
+                continue
+            destino.append(item[:500])
+            if len(json.dumps(limitado, ensure_ascii=False).encode("utf-8")) > LIMITE_MEMORIA_BYTES:
+                destino.pop()
+    if limitado["geral"] or limitado["perfil_ativo"]:
+        return json.dumps(limitado, ensure_ascii=False)
+    return None
 
 
 class IAGeminiBibo:
@@ -120,7 +143,8 @@ class IAGeminiBibo:
             # Preparar as mensagens anteriores
             conteudo = []
 
-            for item in (historico or [])[-12:]:
+            restante = LIMITE_HISTORICO_BYTES
+            for item in reversed((historico or [])[-12:]):
                 papel = item.get("role")
                 texto = item.get("texto", "")
 
@@ -130,19 +154,24 @@ class IAGeminiBibo:
                 if not isinstance(texto, str) or not texto.strip():
                     continue
 
+                trecho = texto[:2000].encode("utf-8")[:restante].decode("utf-8", errors="ignore")
+                if not trecho:
+                    break
+                restante -= len(trecho.encode("utf-8"))
                 conteudo.append(
                     types.Content(
                         role=papel,
                         parts=[
-                            types.Part(text=texto[:2000])
+                            types.Part(text=trecho)
                         ]
                     )
                 )
+            conteudo.reverse()
 
             # Adicionar a pergunta atual
             partes = [types.Part(text=pergunta)]
-            if memoria and (memoria.get("geral") or memoria.get("perfil_ativo")):
-                partes.append(types.Part(text="Dados de memória: " + json.dumps(memoria, ensure_ascii=False)))
+            if dados_memoria := memoria_para_prompt(memoria):
+                partes.append(types.Part(text="Dados de memória: " + dados_memoria))
             if estado is not None and catalogo is None:
                 partes.append(types.Part(text="Estado observado do simulador: " + json.dumps(estado, ensure_ascii=False)))
             config_aprendizado = {}

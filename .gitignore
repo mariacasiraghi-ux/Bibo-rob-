@@ -11,3 +11,6 @@ __pycache__/
 # Ambientes virtuais
 .venv/
 venv/
+
+# Banco local do BIBOU e arquivos auxiliares do SQLite
+/cerebro/bibou.sqlite3*

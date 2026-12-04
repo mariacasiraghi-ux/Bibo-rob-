@@ -17,6 +17,7 @@
 
   <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/bibou-preferencias.js" defer></script>
+  <script src="../js/bibou-conta.js" defer></script>
   <script src="../js/configuracao.js" defer></script>
 </head>
 
@@ -154,6 +155,7 @@
             </div>
 
             <form id="formConfiguracoes" class="config-form">
+              <label><input type="checkbox" id="salvarConfiguracaoCentral"> Salvar também no SQLite (requer conta local)</label>
               <div class="config-field">
                 <label for="nomeRobo">Nome do robô</label>
                 <input id="nomeRobo" type="text" maxlength="30" value="BIBOU" required>

@@ -214,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
       `${$("intensidadeEfeitos").value}%`;
   });
 
-  $("formConfiguracoes").addEventListener("submit", evento => {
+  $("formConfiguracoes").addEventListener("submit", async evento => {
     evento.preventDefault();
 
     const nome = $("nomeRobo").value.trim();
@@ -235,6 +235,19 @@ document.addEventListener("DOMContentLoaded", () => {
       $("intensidadeEfeitos").value
     );
 
+    if ($("salvarConfiguracaoCentral").checked) {
+      try {
+        await window.BibouConta.requisicao("armazenamento/configuracao", "PUT", {
+          nome: dados.nome, modo: dados.modo, sons: dados.sons, notificacoes: dados.notificacoes,
+          animacoes: dados.animacoes, intensidade: dados.intensidade
+        });
+      } catch (erro) {
+        dados = anteriores;
+        aplicarConfiguracoes();
+        mostrarToast(erro.message || "Falha ao salvar no SQLite.", true);
+        return;
+      }
+    }
     if (salvar()) {
       aplicarConfiguracoes();
       tocarSom();
@@ -383,6 +396,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // INICIALIZAÇÃO
 
   aplicarConfiguracoes();
+  window.BibouConta?.requisicao("armazenamento/configuracao").then(({ configuracao }) => {
+    if (Object.keys(configuracao).length) {
+      dados = { ...dados, ...configuracao };
+      aplicarConfiguracoes();
+    }
+  }).catch(() => {});
 
   // O pareamento virtual é temporário.
   // Não é restaurado automaticamente ao abrir a página.

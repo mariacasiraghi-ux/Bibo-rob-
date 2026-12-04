@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections import deque
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -39,6 +40,7 @@ def main():
         "curioso", "sono", "sonolento", "surpreso", "calmo", "carinho", "animado"
     }
     referencia = None
+    historico = deque(maxlen=12)
     while True:
         try:
             mensagem = input("Voce: ").strip()
@@ -55,7 +57,15 @@ def main():
             resposta = consultar_api("rosto", {"piscar": True} if comando == "piscar"
                                       else {"expressao": comando})
         else:
-            resposta = consultar_api("conversar", {"mensagem": mensagem, "referencia_comando": referencia})
+            resposta = consultar_api("conversar", {
+                "mensagem": mensagem, "referencia_comando": referencia,
+                "historico": list(historico), "contexto_local": True
+            })
+            if isinstance(resposta.get("texto"), str) and resposta.get("origem") != "privacidade":
+                historico.extend((
+                    {"role": "user", "texto": mensagem},
+                    {"role": "model", "texto": resposta["texto"][:4000], "origem": resposta.get("origem")}
+                ))
             acoes = resposta.get("comando", {}).get("acoes_confirmadas")
             if acoes and resposta["comando"]["sucesso"]:
                 referencia = None if "parar" in acoes else acoes

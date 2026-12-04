@@ -16,6 +16,7 @@ from ia_gemini import genai
 
 class IntegracaoVirtual(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(api.app.config, {"TESTING": True, "BIBOU_TESTAR_CONTEXTO_ONLINE": True}))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.client = api.app.test_client()
         self.assertEqual(api.controlador.comunicacao.modo, "virtual")

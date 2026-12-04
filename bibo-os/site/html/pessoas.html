@@ -17,6 +17,8 @@
 
   <script src="../js/bibou-preferencias.js" defer></script>
   <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/bibou-conta.js" defer></script>
+  <script src="../js/pessoas-conta.js" defer></script>
   <script src="../js/pessoas.js" defer></script>
 
 </head>
@@ -85,6 +87,44 @@
           <a class="text-link" href="conversar.html">Abrir Conversar ↗</a>
         </div>
         <p id="avisoPessoas" role="status"></p>
+        <section class="memory-panel" aria-labelledby="tituloContaBibou">
+          <h2 id="tituloContaBibou">Conta local do BIBOU</h2>
+          <form id="formEntrarBibou" class="memory-form">
+            <div class="memory-field"><label for="usuarioBibou">Usuário</label><input id="usuarioBibou" autocomplete="username" name="usuario" pattern="[a-z0-9][a-z0-9_.\-]{2,39}" required></div>
+            <div class="memory-field"><label for="senhaBibou">Senha</label><input id="senhaBibou" name="senha" type="password" minlength="12" maxlength="128" required></div>
+            <div class="memory-field"><label for="nomeContaBibou">Nome (para criar conta)</label><input id="nomeContaBibou" name="nome" maxlength="60"></div>
+            <button type="submit" value="entrar" class="memory-primary-button">Entrar</button>
+            <button type="submit" value="criar" class="memory-secondary-button">Autorizar e criar conta</button>
+          </form>
+          <div id="painelContaBibou" hidden>
+            <form id="formPerfilBibou" class="memory-form">
+              <div class="memory-field"><label>Nome<input name="nome" maxlength="60" required></label></div>
+              <div class="memory-field"><label>Apelido<input name="apelido" maxlength="60"></label></div>
+              <div class="memory-field"><label>Cor favorita<input name="cor" maxlength="60"></label></div>
+              <div class="memory-field"><label>Preferências<textarea name="preferencias" maxlength="350"></textarea></label></div>
+              <div class="memory-field"><label>Estilo<select name="estilo"><option value="fofo">Fofo</option><option value="animado">Animado</option><option value="objetivo">Objetivo</option><option value="calmo">Calmo</option></select></label></div>
+              <label><input type="checkbox" name="historico_autorizado"> Salvar as próximas conversas da conta</label>
+              <label><input type="checkbox" name="aprendizado_autorizado"> Sugerir informações para minha revisão</label>
+              <button type="submit" class="memory-primary-button">Salvar perfil no SQLite</button>
+            </form>
+            <form id="formMemoriaBibou" class="memory-form">
+              <div class="memory-field"><label>Chave para correções (opcional)<input name="chave" maxlength="100"></label></div>
+              <div class="memory-field"><label>Memória individual<textarea name="texto" maxlength="4000" required></textarea></label></div>
+              <button type="submit" class="memory-primary-button">Autorizar e salvar memória</button>
+            </form>
+            <div id="listaMemoriasBibou" class="pessoas-lista"></div>
+            <h3>Sugestões para revisão</h3>
+            <div id="propostasContaBibou" class="pessoas-lista"></div>
+            <form id="formCopiarContaBibou" class="memory-form">
+              <h3>Cópia seletiva do navegador</h3>
+              <label>Meu perfil neste navegador<select id="origemCopiarContaBibou" required></select></label>
+              <div id="categoriasCopiarContaBibou"></div>
+              <button type="submit" class="memory-secondary-button">Autorizar cópia para minha conta</button>
+            </form>
+            <button type="button" id="sairContaBibou" class="memory-secondary-button">Sair da conta</button>
+          </div>
+          <p id="avisoContaBibou" role="status"></p>
+        </section>
         <div class="memory-layout">
           <section class="memory-panel">
             <h2>Perfis cadastrados</h2>

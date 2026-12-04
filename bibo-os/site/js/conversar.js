@@ -26,11 +26,18 @@ document.addEventListener("DOMContentLoaded", () => {
   const fundoPainel = $("fundoPainelConversa");
   const pessoas = window.BibouPessoas;
   const seletorPessoa = $("pessoaAtiva");
+  const usarConta = $("usarContaBibou");
+  const avisoConta = $("avisoContaChat");
   const revisarGeral = $("revisarMemoriaGeral");
   let propostasGerais = [];
   const historicoVisitante = [];
+  const contextoPorPessoa = new Map();
+  let sessaoVisitante = 0;
   let nomeVisitante = "";
   let pessoaAtiva = pessoas.ativo();
+  let conta = null;
+  let historicoConta = [];
+  const chaveConta = id => `conta:${id}`;
   let cancelarEscuta = () => {};
   const emojis = window.BibouEmojis;
   const limparPreviaEmojis = emojis.conectar({
@@ -102,6 +109,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // HISTÓRICO
 
   function carregarHistorico(pessoa = pessoaAtiva) {
+    if (conta && pessoa === chaveConta(conta.id)) return historicoConta.slice();
     if (pessoa === pessoas.visitante) return historicoVisitante.slice();
     if (pessoa !== pessoas.anterior) return pessoas.obter(pessoa)?.historico || [];
     try {
@@ -121,6 +129,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function atualizarHistorico(pessoa, atualizar) {
+    if (conta && pessoa === chaveConta(conta.id)) {
+      historicoConta = atualizar(historicoConta).slice(-LIMITE);
+      return;
+    }
     if (pessoa === pessoas.visitante) {
       const atualizado = atualizar(historicoVisitante.slice()).slice(-LIMITE);
       historicoVisitante.splice(0, historicoVisitante.length, ...atualizado);
@@ -188,7 +200,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function mostrarBoasVindas() {
-    const perfil = pessoas.obter(pessoaAtiva);
+    const perfil = conta?.dados || pessoas.obter(pessoaAtiva);
     const usuario = perfil?.apelido || perfil?.nome;
     const nome = nomeRobo();
 
@@ -237,6 +249,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     atualizarHistorico(pessoa, dados => [...dados, item]);
+    contextoPorPessoa.set(pessoa, [...(contextoPorPessoa.get(pessoa) || []), item].slice(-12));
     if (pessoa !== pessoaAtiva) return;
 
     if (historico.length === 0) {
@@ -297,6 +310,7 @@ function avisarParada(texto) {
 }
 
 async function tentarParada(mensagem, pessoa) {
+  const visita = sessaoVisitante;
   try {
     const resposta = await fetch(window.BibouEstado.url("conversar"), {
       method: "POST",
@@ -305,6 +319,7 @@ async function tentarParada(mensagem, pessoa) {
       signal: AbortSignal.timeout(4000)
     });
     const dados = await resposta.json();
+    if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
     if (!resposta.ok || !dados.comando) {
       if (pessoa === pessoaAtiva && (respondendo || dados.codigo !== "aguardando_parada")) {
         avisarParada(dados.erro || "Parada não confirmada.");
@@ -320,7 +335,9 @@ async function tentarParada(mensagem, pessoa) {
       ajustarAltura();
     }
   } catch {
-    if (pessoa === pessoaAtiva) avisarParada("Não foi possível confirmar a parada.");
+    if (pessoa === pessoaAtiva && (pessoa !== pessoas.visitante || visita === sessaoVisitante)) {
+      avisarParada("Não foi possível confirmar a parada.");
+    }
   }
 }
 
@@ -334,8 +351,10 @@ async function enviarTexto(texto, origemEntrada = "texto") {
   }
 
   const pessoa = pessoaAtiva;
+  const visita = sessaoVisitante;
+  const contaEnvio = conta;
   const perfil = pessoas.obter(pessoa);
-  const contexto = carregarHistorico(pessoa);
+  const contexto = contextoPorPessoa.get(pessoa) || [];
   const referencia = contexto.slice(-12).reverse().find(item => item.autor === "bot" && item.acoes)?.acoes;
   const memoria = window.BibouMemoria;
   if (memoria.declaracaoPrivada(texto)) {
@@ -347,7 +366,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     falarResposta(aviso, pessoa);
     return;
   }
-  const respostaMemoria = memoria.comando(texto, contexto, perfil);
+  const respostaMemoria = contaEnvio ? null : memoria.comando(texto, contexto, perfil);
   try {
     adicionarMensagem("user", texto, pessoa);
   } catch {
@@ -388,32 +407,40 @@ async function enviarTexto(texto, origemEntrada = "texto") {
         },
         body: JSON.stringify({
           mensagem,
+          contexto_local: true,
           origem_entrada: origemEntrada,
+          navegador_offline: window.navigator?.onLine === false,
           referencia_comando: referencia,
-          personalidade: preferencias().usuario.personalidade || "carinhoso",
-          estilo: ["fofo", "animado", "objetivo", "calmo"].includes(estilo) ? estilo : "fofo",
-          aprendizado: perfil?.aprendizado === true,
-          perfil: perfil ? { nome: perfil.nome, apelido: perfil.apelido, cor: perfil.cor,
-            preferencias: perfil.preferencias,
-            memorias: memoria.contextoIndividual(perfil, mensagem) }
-            : pessoa === pessoas.visitante ? { nome: nomeVisitante } : {},
+          ...(contaEnvio ? { usar_perfil_autenticado: true, conta_esperada: contaEnvio.id }
+            : {
+              personalidade: preferencias().usuario.personalidade || "carinhoso",
+              estilo: ["fofo", "animado", "objetivo", "calmo"].includes(estilo) ? estilo : "fofo",
+              aprendizado: perfil?.aprendizado === true,
+              perfil: perfil ? { nome: perfil.nome, apelido: perfil.apelido, cor: perfil.cor,
+                preferencias: perfil.preferencias }
+                : pessoa === pessoas.visitante ? { nome: nomeVisitante } : {}
+            }),
           memoria_geral: memoria.contextoGeral(),
           historico: contexto
-            .filter(item => ["user", "bot"].includes(item.autor) && item.origem !== "contingencia")
+            .filter(item => ["user", "bot"].includes(item.autor))
             .slice(-12)
-            .map(item => ({ role: item.autor === "user" ? "user" : "model", texto: item.texto.slice(0, 4000) }))
+            .map(item => ({
+              role: item.autor === "user" ? "user" : "model",
+              texto: item.texto.slice(0, 4000),
+              origem: item.origem
+            }))
         }),
         signal: AbortSignal.timeout(32000)
       }
     );
 
-    if (!requisicao.ok) {
-      throw new Error(
-        "Erro na API: " + requisicao.status
-      );
-    }
-
     const dados = await requisicao.json();
+    if (!requisicao.ok) {
+      throw Object.assign(new Error(dados.erro || "O cérebro recusou a mensagem."), { respostaApi: true, status: requisicao.status });
+    }
+    if (contaEnvio && conta?.id !== contaEnvio.id) return;
+    if (contaEnvio && dados.aviso_historico) avisoConta.textContent = dados.aviso_historico;
+    if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
     if (perfil && Array.isArray(dados.aprendizado)) {
       try {
         pessoas.aplicarAprendizado(perfil.id, dados.aprendizado);
@@ -432,7 +459,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     esconderDigitando();
 
     const resposta = dados.texto || "Não consegui responder agora.";
-    const origensLocais = ["local", "estado_local", "raciocinio_local", "personalidade_local", "privacidade"];
+    const origensLocais = ["local", "estado_local", "raciocinio_local", "personalidade_local", "memoria_local", "memoria_ausente", "privacidade"];
     const origem = origensLocais.includes(dados.origem) ? "local" : dados.origem;
     adicionarMensagem("bot", resposta, pessoa, origem,
       dados.comando?.sucesso ? dados.comando.acoes_confirmadas : undefined);
@@ -440,13 +467,15 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     falarResposta(resposta, pessoa);
 
   } catch (erro) {
+    if (contaEnvio && conta?.id !== contaEnvio.id) return;
+    if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
     console.error("Erro na conversa:", erro);
 
     esconderDigitando();
 
     adicionarMensagem(
       "bot",
-      "Não consegui obter uma resposta do cérebro. Tente novamente.",
+      erro.respostaApi ? erro.message : "Não consegui me comunicar com o cérebro. Confira se a API local está rodando.",
       pessoa, "contingencia"
     );
 
@@ -522,7 +551,8 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     enviar.disabled = false;
 
     atualizarHistorico(pessoaAtiva, () => []);
-    if (pessoaAtiva === pessoas.visitante) nomeVisitante = "";
+    contextoPorPessoa.delete(pessoaAtiva);
+    if (pessoaAtiva === pessoas.visitante) encerrarVisita();
     historico = carregarHistorico();
     renderizarHistorico();
     entrada.focus();
@@ -565,7 +595,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
       falha_conexao: "Falha de conexão com Gemini",
       servico_indisponivel: "Gemini temporariamente indisponível"
     };
-    if (ia?.configurado && window.navigator?.onLine === false) {
+    if (window.navigator?.onLine === false) {
       indicador.textContent = "Navegador offline";
       return;
     }
@@ -584,10 +614,19 @@ async function enviarTexto(texto, origemEntrada = "texto") {
 
   // INICIAR
 
+  function encerrarVisita() {
+    sessaoVisitante += 1;
+    nomeVisitante = "";
+    historicoVisitante.length = 0;
+    contextoPorPessoa.delete(pessoas.visitante);
+  }
+
   function atualizarPessoa() {
     pessoas.preencherSeletor(seletorPessoa);
-    const nova = pessoas.ativo();
+    seletorPessoa.disabled = Boolean(conta);
+    const nova = conta ? chaveConta(conta.id) : pessoas.ativo();
     if (nova === pessoaAtiva) return;
+    if (pessoaAtiva === pessoas.visitante) encerrarVisita();
     cancelarEscuta();
     window.speechSynthesis?.cancel();
     pessoaAtiva = nova;
@@ -600,6 +639,37 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     historico = carregarHistorico();
     renderizarHistorico();
   }
+
+  usarConta.addEventListener("click", async () => {
+    if (respondendo) return;
+    if (conta) {
+      contextoPorPessoa.delete(chaveConta(conta.id));
+      conta = null;
+      historicoConta = [];
+      usarConta.textContent = "Usar conta local";
+      avisoConta.textContent = "";
+      atualizarPessoa();
+      return;
+    }
+    usarConta.disabled = true;
+    try {
+      const registro = await window.BibouConta.requisicao("conta/perfil");
+      const dados = await window.BibouConta.requisicao(`conta/historico?conta=${encodeURIComponent(registro.id)}`);
+      historicoConta = dados.registros.map(item => ({
+        autor: item.dados.role === "user" ? "user" : "bot", texto: item.dados.texto,
+        origem: item.dados.origem === "gemini" ? "gemini" : "local",
+        hora: formatarHora(new Date(item.criado_em))
+      }));
+      conta = registro;
+      usarConta.textContent = "Voltar ao chat do navegador";
+      avisoConta.textContent = `Conta ativa: ${conta.dados.nome}`;
+      atualizarPessoa();
+    } catch (erro) {
+      avisoConta.textContent = erro.status === 401 ? "Entre na sua conta local pela página Pessoas." : "A conta local está indisponível.";
+    } finally {
+      usarConta.disabled = false;
+    }
+  });
 
   pessoas.preencherSeletor(seletorPessoa);
   seletorPessoa.addEventListener("change", () => {

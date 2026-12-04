@@ -10,6 +10,7 @@ import ia_gemini
 
 class NaturalidadeVirtual(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(api.app.config, {"TESTING": True, "BIBOU_TESTAR_CONTEXTO_ONLINE": True}))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.gateway = ia_gemini.IAGeminiBibo()
         self.enterContext(patch.object(api.bibo.inteligencia, "ia_gemini", self.gateway))
@@ -140,3 +141,115 @@ class NaturalidadeVirtual(unittest.TestCase):
         self.assertTrue(parada["comando"]["sucesso"])
         self.assertEqual(parada["comando"]["acoes_confirmadas"], ["parar"])
         self.gerar.assert_not_called()
+
+    def test_consultas_e_comandos_locais_precedem_gemini_antes_e_durante_pausa(self):
+        self.chave.return_value = "ficticia"
+        nivel = api.controlador.esp32.consultar_estado()["leituras"]["bateria"]["nivel"]
+        casos = {
+            "Qual é a sua bateria?": f"{nivel}%",
+            "BIBOU, pode me informar a sua carga atual?": f"{nivel}%",
+            "Com quantos por cento de bateria você está?": f"{nivel}%",
+            "Quero saber o status do simulador.": "Estado atual:",
+            "Em que estado você está agora?": "Estado atual:",
+            "Você sabe como estão os seus sensores?": "Distâncias virtuais:"
+        }
+        with patch.object(ia_gemini.time, "monotonic", return_value=100):
+            for bloqueio in (0, 105):
+                self.gateway.bloqueado_ate = bloqueio
+                for frase, esperado in casos.items():
+                    with self.subTest(frase=frase, bloqueio=bloqueio):
+                        dados = self.falar(frase)
+                        self.assertEqual(dados["origem"], "estado_local")
+                        self.assertIn(esperado, dados["texto"])
+                self.assertEqual(self.falar("Pode parar?")["comando"]["acoes_confirmadas"], ["parar"])
+        self.sdk.assert_not_called()
+
+    def test_conhecimento_local_e_contingencia_por_tipo_de_pedido(self):
+        self.chave.return_value = "ficticia"
+        for frase, esperado in (
+            ("Por que o céu é azul?", "atmosfera"),
+            ("BIBOU, pode me explicar por que o céu parece azul, por favor?", "atmosfera"),
+            ("Como a Lua fica iluminada?", "luz do Sol"),
+            ("O que significa inteligência artificial?", "padrões")
+        ):
+            with self.subTest(frase=frase):
+                dados = self.falar(frase, navegador_offline=True)
+                self.assertEqual(dados["origem"], "local")
+                self.assertIn(esperado, dados["texto"])
+        for frase in ("Por que o céu fica vermelho ao entardecer?", "Qual é a vida útil da bateria do meu celular?"):
+            dados = self.falar(frase, navegador_offline=True)
+            self.assertEqual(dados["origem"], "contingencia")
+            self.assertIn("essa pergunta", dados["texto"])
+        self.assertIn("retomar", self.falar("Sim", navegador_offline=True)["texto"])
+        self.sdk.assert_not_called()
+
+    def test_retomada_sem_pergunta_e_isolamento_de_perfis(self):
+        perfis = ({"nome": "Gabi"}, {"nome": "Duda"}, {})
+        casos = (
+            ("Passei na prova!", "Foi descobrir que tirei uma nota melhor do que esperava.", "nota melhor"),
+            ("Estou preocupado com a apresentação.", "Além disso, preciso terminar o cartaz.", "preocupação"),
+            ("Estou triste com o que aconteceu.", "E depois fiquei em silêncio.", "no seu ritmo")
+        )
+        for inicio, retomada, esperado in casos:
+            with self.subTest(inicio=inicio):
+                primeira = self.falar(inicio, perfil=perfis[0], personalidade="tranquilo", navegador_offline=True)
+                self.assertNotIn("?", primeira["texto"])
+                historico = [{"role": "user", "texto": inicio},
+                             {"role": "model", "texto": primeira["texto"], "origem": primeira["origem"]}]
+                for perfil in perfis[1:]:
+                    dados = self.falar(retomada, perfil=perfil, navegador_offline=True)
+                    self.assertEqual(dados["origem"], "contingencia")
+                    self.assertNotIn(esperado, dados["texto"])
+                dados = self.falar(retomada, perfil=perfis[0], historico=historico, navegador_offline=True)
+                self.assertEqual(dados["origem"], "personalidade_local")
+                self.assertIn(esperado, dados["texto"])
+        self.sdk.assert_not_called()
+
+    def test_contingencia_intermediaria_nao_reativa_convite_antigo(self):
+        historico = [
+            {"role": "user", "texto": "Passei na prova!"},
+            {"role": "model", "texto": "Quer me contar como foi?"},
+            {"role": "user", "texto": "Qual é a origem das montanhas?"},
+            {"role": "model", "texto": "Posso tentar de novo depois.", "origem": "contingencia"}
+        ]
+        dados = self.falar("Sim", historico=historico, navegador_offline=True)
+        self.assertEqual(dados["origem"], "contingencia")
+        self.assertIn("retomar", dados["texto"])
+
+    def test_chamada_direta_com_perfil_nao_herda_nem_altera_historico_legado(self):
+        conversa = api.bibo
+        legado = [{"role": "user", "texto": "Passei na prova!"},
+                  {"role": "model", "texto": "Quer me contar como foi?"}]
+        with patch.object(conversa, "historico", legado.copy()):
+            resposta = conversa.responder("Sim", perfil={"nome": "Duda"}, navegador_offline=True)
+            self.assertEqual(resposta["origem"], "contingencia")
+            self.assertEqual(conversa.historico, legado)
+
+    def test_reconexao_recupera_gemini_sem_reiniciar_e_sem_misturar_perfis(self):
+        self.chave.return_value = "ficticia"
+        pergunta = "Como se formam os cânions?"
+        with patch.object(api, "obter_chave_gemini", return_value="ficticia"), patch.object(
+            ia_gemini, "time"
+        ) as relogio:
+            relogio.monotonic.return_value = 100
+            self.gerar.side_effect = OSError("sem rede")
+            falha = self.falar(pergunta, perfil={"nome": "Gabi"})
+            self.assertEqual(falha["motivo_ia"], "falha_conexao")
+            self.assertIn("atmosfera", self.falar("Por que o céu é azul?")["texto"])
+            self.assertEqual(self.falar(pergunta, navegador_offline=True)["origem"], "contingencia")
+            self.gerar.assert_called_once()
+            relogio.monotonic.return_value = 105
+            self.assertEqual(self.cliente.get("/api/status").json["gemini"]["estado"], "pronto_para_tentar")
+            self.gerar.side_effect = None
+            self.gerar.return_value.text = "Rios podem escavar a rocha ao longo de muito tempo."
+            dados = self.falar(pergunta, perfil={"nome": "Duda"}, navegador_offline=False, historico=[
+                {"role": "user", "texto": "Quero saber sobre geologia."},
+                {"role": "model", "texto": falha["texto"], "origem": "contingencia"}
+            ])
+            self.assertEqual(dados["origem"], "gemini")
+            self.assertEqual(self.cliente.get("/api/status").json["gemini"]["estado"], "disponivel")
+            conteudo = self.gerar.call_args.kwargs["contents"]
+            self.assertEqual(len(conteudo), 2)
+            self.assertEqual(conteudo[0].parts[0].text, "Quero saber sobre geologia.")
+            self.assertIn("Duda", conteudo[-1].parts[1].text)
+            self.assertNotIn("Gabi", str(conteudo))

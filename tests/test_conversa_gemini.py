@@ -14,6 +14,7 @@ from google.genai.errors import ClientError, ServerError
 
 class ConversaGemini(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(api.app.config, {"TESTING": True, "BIBOU_TESTAR_CONTEXTO_ONLINE": True}))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.gateway = ia_gemini.IAGeminiBibo()
         self.enterContext(patch.object(api.bibo.inteligencia, "ia_gemini", self.gateway))

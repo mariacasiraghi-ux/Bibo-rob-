@@ -19,7 +19,10 @@
   <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/bibou-pessoas.js" defer></script>
   <script src="../js/bibou-memoria.js" defer></script>
+  <script src="../js/bibou-conta.js" defer></script>
+  <script src="../js/memoria-central.js" defer></script>
   <script src="../js/memoria-geral.js" defer></script>
+  <script src="../js/migrar-armazenamento.js" defer></script>
   <script src="../js/memoria.js" defer></script>
 
 </head>
@@ -89,6 +92,44 @@
           <span class="memory-tag">Memória local</span>
         </div>
 
+        <section class="memory-panel" aria-labelledby="tituloCentral">
+          <h2 id="tituloCentral">Memória central do SQLite</h2>
+          <p>Entre na sua conta local para consultar, corrigir, apagar e exportar seus próprios dados. Selecionar um perfil não autentica a conta.</p>
+          <form id="formAcessoMemoria" class="memory-form">
+            <div class="memory-field"><label for="usuarioMemoria">Usuário</label><input id="usuarioMemoria" autocomplete="username" minlength="3" maxlength="40" required></div>
+            <div class="memory-field"><label for="senhaMemoria">Senha da conta local</label><input id="senhaMemoria" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></div>
+            <div class="memory-field" id="campoNomeMemoria" hidden><label for="nomeContaMemoria">Nome do perfil novo</label><input id="nomeContaMemoria" maxlength="60"></div>
+            <button class="memory-primary-button" type="submit">Entrar</button>
+            <button class="memory-primary-button" id="criarContaMemoria" type="button">Criar conta local</button>
+          </form>
+          <div id="painelCentralMemoria" hidden>
+            <p id="identidadeCentralMemoria"></p>
+            <div class="memory-form-row">
+              <div class="memory-field"><label for="buscaCentralMemoria">Buscar por palavra ou assunto</label><input id="buscaCentralMemoria" maxlength="120"></div>
+              <div class="memory-field"><label for="filtroCentralMemoria">Categoria</label><select id="filtroCentralMemoria"><option value="todas">Tudo</option><option value="memorias">Memórias e aprendizados</option><option value="eventos">Eventos</option><option value="historico">Histórico</option><option value="preferencias">Preferências</option></select></div>
+            </div>
+            <p id="contagemCentralMemoria" role="status"></p>
+            <div id="listaCentralMemoria" class="pessoas-lista memoria-fontes"></div>
+            <form id="formEventoCentral" class="memory-form">
+              <h3>Registrar acontecimento confirmado</h3>
+              <input name="titulo" maxlength="160" placeholder="Título" required>
+              <textarea name="descricao" maxlength="2000" placeholder="Descrição" required></textarea>
+              <select name="categoria"><option value="passado">Aconteceu</option><option value="plano">Plano</option><option value="hipotese">Hipótese</option></select>
+              <label><input name="confirmada" type="checkbox" required> Confirmo que esta informação pode ser salva nesta conta</label>
+              <button class="memory-primary-button">Salvar acontecimento</button>
+            </form>
+            <div class="memory-form-row">
+              <button class="memory-primary-button" id="exportarMemoriaCentral" type="button">Exportar meus dados</button>
+              <button class="memory-primary-button" id="criarBackupMemoriaCentral" type="button">Criar backup verificado</button>
+              <button class="memory-primary-button" id="listarBackupMemoriaCentral" type="button">Ver backups locais</button>
+              <button class="memory-primary-button" id="sairMemoriaCentral" type="button">Sair da conta</button>
+            </div>
+            <div id="listaBackupMemoriaCentral" class="pessoas-lista"></div>
+            <p id="avisoCentralMemoria" role="status"></p>
+          </div>
+          <p><a href="pessoas.html">Gerenciar perfil e conta local</a></p>
+        </section>
+
         <section class="memory-panel" aria-labelledby="tituloAprendizado">
           <h2 id="tituloAprendizado">Aprendizado pelas conversas</h2>
           <p>Autorize por perfil. O BIBOU pode guardar preferências e acontecimentos comuns. Você pode desligar o aprendizado a qualquer momento.</p>
@@ -108,7 +149,7 @@
         </section>
         <section class="memory-panel" aria-labelledby="tituloMemoriaGeral">
           <h2 id="tituloMemoriaGeral">Memória geral do BIBOU</h2>
-          <p>Todos os perfis podem usar estas informações. Memórias gerais e do perfil ativo podem seguir como contexto para o Gemini.</p>
+          <p>Todos os perfis deste navegador podem usar estas informações localmente.</p>
           <div class="pessoas-lista" id="itensMemoriaGeral"></div>
           <form id="formMemoriaGeral" class="memory-form">
             <div class="memory-field"><label for="textoMemoriaGeral">Informação geral</label><textarea id="textoMemoriaGeral" maxlength="4000" required></textarea></div>
@@ -117,6 +158,17 @@
             <button type="button" id="confirmarCriadoras" class="text-link">Confirmar criadoras</button>
           </form>
           <p id="avisoMemoriaGeral" role="status"></p>
+        </section>
+        <section class="memory-panel" aria-labelledby="tituloMemoriaDuradoura">
+          <h2 id="tituloMemoriaDuradoura">Memória geral no SQLite</h2>
+          <p>Salve apenas informações gerais que qualquer perfil pode consultar. Para corrigir uma informação, use a mesma chave.</p>
+          <form id="formMemoriaDuradoura" class="memory-form">
+            <div class="memory-field"><label for="chaveMemoriaDuradoura">Chave da informação</label><input id="chaveMemoriaDuradoura" maxlength="100" required></div>
+            <div class="memory-field"><label for="textoMemoriaDuradoura">Informação geral</label><textarea id="textoMemoriaDuradoura" maxlength="4000" required></textarea></div>
+            <div class="memory-field"><label for="validadeMemoriaDuradoura">Válida até (opcional)</label><input id="validadeMemoriaDuradoura" type="date"></div>
+            <button class="memory-primary-button" type="submit">Autorizar e salvar memória geral</button>
+          </form>
+          <p id="avisoMemoriaDuradoura" role="status"></p>
         </section>
         <section class="memory-panel" aria-labelledby="tituloImportarMemoria">
           <h2 id="tituloImportarMemoria">Importar do histórico sem perfil</h2>
@@ -276,6 +328,24 @@
               <button type="button" id="limparMemorias" class="memory-danger-button">
                 Limpar todas as memórias
               </button>
+            </section>
+
+            <section class="memory-panel">
+              <h2>Copiar dados para o banco local</h2>
+              <p>O teste usa um banco separado e pode ser feito antes de autorizar a cópia.</p>
+              <button type="button" id="testarMigracao" class="memory-primary-button">Testar com dados fictícios</button>
+              <p role="status" id="resultadoTesteMigracao"></p>
+              <form id="formMigrarArmazenamento" class="memory-add-form">
+                <p>Escolha quais dados copiar para o SQLite. Os originais continuam disponíveis.</p>
+                <button type="button" id="verPreviaMigracao" class="memory-primary-button">Ver categorias disponíveis</button>
+                <fieldset id="categoriasMigracao" hidden>
+                  <legend>Categorias para copiar</legend>
+                  <p>Memórias, conversas e preferências vinculadas a perfis exigem selecionar a categoria Perfis.</p>
+                  <div id="listaCategoriasMigracao"></div>
+                </fieldset>
+                <button type="submit" class="memory-primary-button" disabled>Autorizar e copiar</button>
+                <p role="status" id="resultadoMigracao"></p>
+              </form>
             </section>
 
             <div class="memory-notice">

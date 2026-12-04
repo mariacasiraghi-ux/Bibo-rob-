@@ -288,6 +288,9 @@
       painel[campo].checked = ajustes[campo];
       painel[campo].addEventListener("change", () => {
         salvar(campo, painel[campo].checked);
+        if (campo === "automatico" && !ajustes.automatico) {
+          window.speechSynthesis?.cancel();
+        }
         if (campo === "escuta" && !ajustes.escuta) {
           cancelar();
           aviso.textContent = "";
@@ -357,5 +360,14 @@
     sintetizador.speak(fala);
   }
 
-  window.BibouVoz = { conectar, falar };
+  function pararFala() {
+    window.speechSynthesis?.cancel();
+  }
+
+  window.addEventListener("pagehide", pararFala);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pararFala();
+  });
+
+  window.BibouVoz = { conectar, falar, pararFala };
 })();
