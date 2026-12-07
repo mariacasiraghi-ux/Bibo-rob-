@@ -1,17 +1,21 @@
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 
 class MemoriaBibo:
     def __init__(self):
-        self.arquivo = Path(__file__).parent / "dados_memoria.json"
+        pasta = Path(__file__).resolve().parent
+        self.arquivo_legado = pasta / "dados_memoria.json"
+        self.arquivo = pasta / ".privado" / "dados_memoria.json"
         self.dados = self.carregar()
 
     def carregar(self):
-        if self.arquivo.exists():
+        origem = self.arquivo if self.arquivo.exists() else self.arquivo_legado
+        if origem.exists():
             try:
-                with open(self.arquivo, "r", encoding="utf-8") as arquivo:
+                with origem.open(encoding="utf-8") as arquivo:
                     dados = json.load(arquivo)
                     if isinstance(dados, dict):
                         return dados
@@ -21,13 +25,14 @@ class MemoriaBibo:
         return {}
 
     def salvar(self):
-        with open(self.arquivo, "w", encoding="utf-8") as arquivo:
-            json.dump(
-                self.dados,
-                arquivo,
-                indent=4,
-                ensure_ascii=False
-            )
+        self.arquivo.parent.mkdir(mode=0o700, exist_ok=True)
+        provisoria = self.arquivo.with_name(f".memoria-{uuid4().hex}.tmp")
+        try:
+            with provisoria.open("x", encoding="utf-8") as arquivo:
+                json.dump(self.dados, arquivo, indent=4, ensure_ascii=False)
+            provisoria.replace(self.arquivo)
+        finally:
+            provisoria.unlink(missing_ok=True)
 
     def lembrar(self, chave):
         return self.dados.get(chave)

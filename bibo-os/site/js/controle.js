@@ -8,7 +8,7 @@ document.addEventListener("DOMContentLoaded", () => {
   "use strict";
 
   const $ = id => document.getElementById(id);
-  const api = window.BibouEstado?.url || (rota => "http://127.0.0.1:5002/api/" + rota);
+  const api = window.BibouEstado?.url || (rota => "/api/" + rota);
 
   const sidebar = $("sidebar");
   const menuToggle = $("menuToggle");
@@ -206,6 +206,7 @@ document.addEventListener("DOMContentLoaded", () => {
     sessao.pronta = (async () => {
       // Uma abertura atrasada não pode substituir uma sessão mais nova desta página.
       if (anterior) await anterior.pronta.catch(() => {});
+      if (window.BibouEstado?.verificarServidor) await window.BibouEstado.verificarServidor();
       const resposta = await fetch(
         api("controle/sessao"),
         {
@@ -226,6 +227,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function enviarComandoOrdenado(endpoint, comando, sessao, intensidade) {
+    if (comando !== "parar" && window.BibouEstado?.obter?.()?.servidorDesatualizado) {
+      throw new Error("Reinicie a API do BIBOU antes de enviar comandos.");
+    }
     const sequencia = ++sessao.sequencia;
     const parada = comando === "parar";
     if (parada) await sessao.pronta;
@@ -567,6 +571,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         let duracao = 2200;
         if (acao === "feliz" || acao === "descansar") {
+          await window.BibouEstado?.verificarServidor?.();
           const resposta = await fetch(api("rosto"), {
             method: "POST",
             signal: window.AbortSignal?.timeout(2500),

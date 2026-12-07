@@ -47,12 +47,14 @@ class IdentidadeVirtual(unittest.TestCase):
         status = self.cliente.get("/api/status").json
         self.assertEqual((status["nome"], status["lema"]), (NOME, LEMA))
 
-    def test_origem_reconhece_lacuna_e_preserva_memoria_geral(self):
+    def test_origem_institucional_independe_da_memoria_geral(self):
         dados = self.perguntar("De onde voce veio?")
-        self.assertIn("ainda n\u00e3o tenho os nomes", dados["texto"].lower())
+        self.assertIn("Maria e Gabi", dados["texto"])
+        self.assertIn("SENAI", dados["texto"])
         registro = "Criadoras: nomes ficticios cadastrados."
         dados = self.perguntar("Quem criou voce?", memoria_geral=[registro])
-        self.assertEqual(dados["texto"], registro)
+        self.assertIn("Maria e Gabi", dados["texto"])
+        self.assertNotIn(registro, dados["texto"])
         identidade = self.perguntar("Quem e voce?", memoria_geral=[
             "Identidade: sou um dispositivo fisico chamado OUTRO.", "Personalidade: arrogante."
         ])
@@ -102,19 +104,19 @@ class IdentidadeVirtual(unittest.TestCase):
                 self.assertEqual(contexto["perfil_ativo"], {"nome": nome, "memorias": [lembranca]})
         self.assertEqual(self.gerar.call_count, 2)
 
-    def test_origem_prioriza_registro_confirmado_apos_placeholder_e_nao_inventa_por_perfil(self):
+    def test_origem_institucional_rejeita_substituicao_por_memorias(self):
         padrao = "Criadoras: os nomes ainda n\u00e3o foram informados."
         for nome in ("Gabi", "Duda"):
             with self.subTest(perfil=nome):
                 mensagem = self.perguntar("Quem criou voc\u00ea?", perfil={
                     "nome": nome, "memorias": ["As criadoras do BIBOU s\u00e3o nomes ainda n\u00e3o confirmados."]
                 }, memoria_geral=[padrao])
-                self.assertIn("Mem\u00f3ria geral", mensagem["texto"])
-                self.assertNotIn(nome, mensagem["texto"])
+                self.assertIn("Maria e Gabi", mensagem["texto"])
                 confirmado = "As criadoras do BIBOU s\u00e3o Autora A e Autora B."
                 mensagem = self.perguntar("Quem criou voc\u00ea?", perfil={"nome": nome},
                                           memoria_geral=[padrao, confirmado])
-                self.assertEqual(mensagem["texto"], confirmado)
+                self.assertIn("Maria e Gabi", mensagem["texto"])
+                self.assertNotIn("Autora A", mensagem["texto"])
         self.sdk.assert_not_called()
 
     def test_percepcao_local_com_gemini_em_pausa(self):

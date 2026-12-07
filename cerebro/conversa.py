@@ -1,11 +1,12 @@
 import re
-from conversa_natural import continuidade_local, texto_contingencia
+from conversa_natural import continuidade_local, expressao_social, texto_contingencia
 from personalidade import PersonalidadeBibo
 from inteligencia import InteligenciaBibo
 from emocoes import expressao_da_resposta, perceber_sinal, reagir
-from identidade import PERSONALIDADE_PADRAO, SAUDACOES, consulta_identidade
+from identidade import PERSONALIDADE_PADRAO, consulta_identidade, saudacao_simples
 from raciocinio import pedido_planejamento, pedido_reflexivo, planejar, raciocinar, refere_ao_robo
 from cerebro.contexto_memoria import consulta_memoria_explicita, consulta_recente
+from cerebro.ia_offline import responder_local_generativo
 from cerebro.consultas_perfil import consulta_campo, responder_campo
 
 
@@ -78,7 +79,7 @@ class ConversaBibo:
             resposta = personalidade.resposta_local(f"Prazer, {declarado}!", "feliz")
             if not nome and declarado:
                 resposta["nome_informado"] = declarado
-        elif texto in SAUDACOES:
+        elif saudacao_simples(mensagem):
             resposta = personalidade.saudar(tom_personalidade, nome, perguntar_nome=perfil is not None and not nome,
                                                historico=contexto)
         else:
@@ -93,9 +94,10 @@ class ConversaBibo:
                 resposta = {**personalidade.resposta_local(raciocinio, "calmo"), "origem": "raciocinio_local"}
 
         if resposta is None:
-            continuidade = continuidade_local(mensagem, assunto, tom_personalidade, perceber_sinal)
+            continuidade = continuidade_local(mensagem, assunto, tom_personalidade, perceber_sinal, contexto=contexto)
             if continuidade:
-                resposta = {**personalidade.resposta_local(continuidade, "calmo"), "origem": "personalidade_local"}
+                resposta = {**personalidade.resposta_local(continuidade, expressao_social(mensagem)),
+                            "origem": "personalidade_local"}
 
         sinal = perceber_sinal(mensagem, assunto)
         if resposta is None and sinal and (
@@ -117,6 +119,9 @@ class ConversaBibo:
             resposta = {"texto": "Não encontrei uma informação salva sobre esse assunto.",
                         "expressao": "calmo", "origem": "memoria_ausente"}
 
+        if resposta is None and (conhecimento := self.inteligencia.responder_conhecimento_local(mensagem)):
+            resposta = conhecimento
+
         if resposta is None:
             if navegador_offline:
                 resposta = {"origem": "contingencia", "expressao": "calmo", "motivo_ia": "navegador_offline"}
@@ -129,15 +134,16 @@ class ConversaBibo:
 
         if resposta.get("origem") == "contingencia":
             resposta["texto"] = texto_contingencia(mensagem, resposta.get("motivo_ia"))
-            if conhecimento := self.inteligencia.responder_conhecimento_local(mensagem):
-                resposta = conhecimento
-            elif lembrancas and not pedido_reflexivo(mensagem):
+            if lembrancas and not pedido_reflexivo(mensagem):
                 resposta = self._resposta_memoria(lembrancas)
 
         if resposta.get("origem") == "contingencia" and pedido_planejamento(mensagem):
             proposta = planejar(mensagem, estado, simplificar=True)
             if proposta:
                 resposta = {**personalidade.resposta_local(proposta, "calmo"), "origem": "raciocinio_local"}
+
+        if resposta.get("origem") == "contingencia" and not refere_ao_robo(mensagem):
+            resposta = responder_local_generativo(mensagem) or resposta
 
         if (resposta.get("origem") == "contingencia" and pedido_reflexivo(mensagem)
             and not texto.startswith("por que ")):

@@ -9,6 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const copiar = $("formCopiarContaBibou");
   const origem = $("origemCopiarContaBibou");
   const aviso = $("avisoContaBibou");
+  const apagar = $("formApagarContaBibou");
   let idConta;
   const camposCadastro = ["apelido", "cor", "preferencias", "avatar", "estilo"];
 
@@ -72,6 +73,18 @@ document.addEventListener("DOMContentLoaded", () => {
         }));
         linha.append(botao);
       }
+      const corrigir = document.createElement("button");
+      corrigir.type = "button";
+      corrigir.textContent = "Editar e confirmar";
+      corrigir.addEventListener("click", () => executar(async () => {
+        const declaracao = window.prompt("Escreva a declaração corrigida em uma frase.", "");
+        if (!declaracao?.trim()) return;
+        await requisicao("conta/aprendizado", "POST", {
+          id: item.id, aceitar: true, declaracao: declaracao.trim(), conta_esperada: idConta
+        });
+        await atualizar();
+      }));
+      linha.append(corrigir);
       return linha;
     }));
     entrada.hidden = true;
@@ -137,8 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
       aviso.textContent = `Registros novos copiados: ${total}. Os originais foram preservados.`;
     });
   });
-  $("sairContaBibou").addEventListener("click", () => executar(async () => {
-    await requisicao("conta/sair", "POST", {});
+  function fecharConta(mensagem) {
     idConta = undefined;
     painel.hidden = true;
     perfil.reset();
@@ -146,8 +158,24 @@ document.addEventListener("DOMContentLoaded", () => {
     $("listaMemoriasBibou").replaceChildren();
     $("propostasContaBibou").replaceChildren();
     entrada.hidden = false;
-    aviso.textContent = "Sessão encerrada.";
+    apagar.reset();
+    aviso.textContent = mensagem;
+  }
+  $("sairContaBibou").addEventListener("click", () => executar(async () => {
+    await requisicao("conta/sair", "POST", {});
+    fecharConta("Sessão encerrada.");
   }));
+  apagar.addEventListener("submit", evento => {
+    evento.preventDefault();
+    if (!window.confirm("Excluir permanentemente sua conta e os registros ativos?")) return;
+    executar(async () => {
+      const dados = Object.fromEntries(new FormData(apagar));
+      await requisicao("conta/arquivo", "DELETE", {
+        ...dados, acao: "apagar_tudo", autorizado: true, conta_esperada: idConta
+      });
+      fecharConta("Conta excluída.");
+    });
+  });
   atualizar().catch(erro => {
     if (erro.status !== 401) aviso.textContent = "A conta local está indisponível.";
   });

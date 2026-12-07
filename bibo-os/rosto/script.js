@@ -2,9 +2,11 @@
 const olhos = document.getElementById("olhos");
 const statusTexto = document.getElementById("status");
 
-const API_ROSTO = location.protocol === "file:" || ["5500", "5501"].includes(location.port)
-    ? "http://127.0.0.1:5002" : location.origin;
-const SERVIDOR = API_ROSTO + "/api/rosto";
+const SERVIDOR = "/api/rosto";
+let consultaAtiva = false;
+let comandoAtivo = false;
+let versaoRosto = 0;
+let conectado = false;
 
 let expressaoAtual = "normal";
 let direcaoAtual = "centro";
@@ -45,7 +47,7 @@ function atualizarRosto() {
 
     if (statusTexto) {
         statusTexto.textContent =
-            "Expressão: " + expressaoAtual +
+            (conectado ? "Simulador conectado" : "Prévia local · cérebro indisponível") + " | Expressão: " + expressaoAtual +
             " | Olhando: " + direcaoAtual;
     }
 }
@@ -77,17 +79,28 @@ function piscar() {
 }
 
 async function publicarRosto(dados) {
+    if (comandoAtivo) return;
+    comandoAtivo = true;
+    const versao = ++versaoRosto;
     try {
         const resposta = await fetch(SERVIDOR, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(dados)
+            body: JSON.stringify(dados), signal: AbortSignal.timeout(1800)
         });
         if (!resposta.ok) throw new Error("Comando facial nao confirmado.");
         const estado = await resposta.json();
-        aplicarRosto(estado);
+        if (versao === versaoRosto) {
+            conectado = true;
+            aplicarRosto(estado);
+        }
     } catch {
-        console.log("[BIBOU] Comando facial nao confirmado.");
+        conectado = false;
+        if (dados.expressao) mudarExpressao(dados.expressao);
+        if (dados.direcao) olhar(dados.direcao);
+        if (dados.piscar) piscar();
+    } finally {
+        comandoAtivo = false;
     }
 }
 
@@ -118,8 +131,11 @@ function aplicarRosto(dados) {
 
 // Consultar o cerebro do BIBO
 async function consultarServidor() {
+    if (document.hidden || consultaAtiva || comandoAtivo) return;
+    consultaAtiva = true;
+    const versao = versaoRosto;
     try {
-        const resposta = await fetch(SERVIDOR, { cache: "no-store" });
+        const resposta = await fetch(SERVIDOR, { cache: "no-store", signal: AbortSignal.timeout(1800) });
 
         if (!resposta.ok) {
             throw new Error("Servidor indisponivel");
@@ -127,14 +143,21 @@ async function consultarServidor() {
 
         const dados = await resposta.json();
 
+        if (versao !== versaoRosto) return;
+        conectado = true;
         aplicarRosto(dados);
-    } catch (erro) {
-        console.log("[BIBO] Aguardando servidor...");
+    } catch {
+        if (versao === versaoRosto) {
+            conectado = false;
+            atualizarRosto();
+        }
+    } finally {
+        consultaAtiva = false;
     }
 }
 
 // Piscar automaticamente
-setInterval(piscar, 4000);
+setInterval(() => { if (!document.hidden) piscar(); }, 4000);
 
 // Consultar servidor a cada segundo
 setInterval(consultarServidor, 1000);

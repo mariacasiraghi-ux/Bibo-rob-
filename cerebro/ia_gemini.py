@@ -1,10 +1,21 @@
 
+from collections import deque
 import json
 import math
 import threading
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+
+from hashlib import sha256
+
+try:
+    from httpx2 import ConnectError, TimeoutException, TransportError
+except ImportError:
+    try:
+        from httpx import ConnectError, TimeoutException, TransportError
+    except ImportError:
+        ConnectError, TimeoutException, TransportError = ConnectionRefusedError, TimeoutError, OSError
 
 from google import genai
 from google.genai import types
@@ -66,15 +77,26 @@ class IAGeminiBibo:
         self.bloqueado_ate = 0
         self.motivo = "aguardando"
         self._consulta = threading.Lock()
+        self._configuracao = None
+        self.ultima_latencia_ms = None
+        self.ultimas_tentativas = 0
+        self._historico_diagnostico = deque(maxlen=12)
+        self._diagnostico_lock = threading.Lock()
 
     def estado(self, configurado):
         espera = max(0, math.ceil(self.bloqueado_ate - time.monotonic()))
         estado = "pronto_para_tentar" if self.bloqueado_ate and not espera else self.motivo
+        with self._diagnostico_lock:
+            diagnosticos = list(self._historico_diagnostico) if configurado else []
         return {
             "configurado": configurado,
             "modelo": self.modelo,
             "estado": estado if configurado else "sem_configuracao",
-            "espera_segundos": espera if configurado else 0
+            "ultimo_resultado": self.motivo if configurado else None,
+            "espera_segundos": espera if configurado else 0,
+            "ultima_latencia_ms": self.ultima_latencia_ms if configurado else None,
+            "ultimas_tentativas": self.ultimas_tentativas if configurado else 0,
+            "consultas_recentes": diagnosticos
         }
 
     @staticmethod
@@ -127,6 +149,10 @@ class IAGeminiBibo:
         if not self._consulta.acquire(blocking=False):
             return self.resposta_local("Estou terminando outra resposta. Tente novamente em instantes.", "ocupado")
         try:
+            configuracao = (self.modelo, sha256(chave.encode()).digest())
+            if self._configuracao != configuracao:
+                self._configuracao = configuracao
+                self.bloqueado_ate = 0
             espera = math.ceil(self.bloqueado_ate - time.monotonic())
             if espera > 0:
                 return self.resposta_local(
@@ -134,11 +160,24 @@ class IAGeminiBibo:
                     self.motivo, espera
                 )
             self.bloqueado_ate = 0
-            return self._gerar(chave, pergunta, historico, tom, memoria, fatos, catalogo, estado, personalidade)
+            inicio = time.monotonic()
+            self.ultimas_tentativas = 0
+            try:
+                return self._gerar(chave, pergunta, historico, tom, memoria, fatos, catalogo, estado, personalidade)
+            finally:
+                self.ultima_latencia_ms = max(0, round((time.monotonic() - inicio) * 1000))
+                with self._diagnostico_lock:
+                    self._historico_diagnostico.append({
+                        "em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "resultado": self.motivo,
+                        "tentativas": self.ultimas_tentativas,
+                        "latencia_ms": self.ultima_latencia_ms,
+                    })
         finally:
             self._consulta.release()
 
     def _gerar(self, chave, pergunta, historico, tom, memoria, fatos, catalogo, estado, personalidade):
+        cliente = None
         try:
             # Preparar as mensagens anteriores
             conteudo = []
@@ -218,10 +257,7 @@ class IAGeminiBibo:
                 )
             )
 
-            resposta = cliente.models.generate_content(
-                model=self.modelo,
-                contents=conteudo,
-                config=types.GenerateContentConfig(
+            configuracao = types.GenerateContentConfig(
                     system_instruction=(
                         "Classifique apenas pedidos claros de ação simulada. Retorne IDs do catálogo "
                         "na ordem pedida. Para conversa, negação, ambiguidade ou ação fora do catálogo, "
@@ -247,11 +283,25 @@ class IAGeminiBibo:
                         + INSTRUCAO_EMOJIS + tom + instrucao_aprendizado
                     ),
                     max_output_tokens=400 if fatos else 250,
-                    thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
+                    thinking_config=(types.ThinkingConfig(thinking_level="MINIMAL")
+                                     if self.modelo.startswith("gemini-3") else None),
                     temperature=0.7,
                     **config_aprendizado
-                )
             )
+
+            def gerar():
+                self.ultimas_tentativas += 1
+                return cliente.models.generate_content(model=self.modelo, contents=conteudo, config=configuracao)
+
+            inicio_envio = time.monotonic()
+            try:
+                resposta = gerar()
+            except ConnectError:
+                # Repetir uma vez apenas se a conex?o falhou antes de enviar a requisi??o.
+                if time.monotonic() - inicio_envio > 2:
+                    raise
+                time.sleep(0.25)
+                resposta = gerar()
 
             texto = resposta.text
             dados_aprendidos = {}
@@ -293,17 +343,39 @@ class IAGeminiBibo:
 
         except (ServerError, ClientError) as erro:
             codigo = erro.code
+            if codigo in (408, 504):
+                return self._pausar("tempo_esgotado", self._espera_servidor(erro, 10))
             if codigo == 429 or isinstance(erro, ServerError):
                 motivo = "limite_atingido" if codigo == 429 else "servico_indisponivel"
                 espera = self._espera_servidor(erro, 60 if codigo == 429 else 15)
                 return self._pausar(motivo, espera)
-            self.motivo = {401: "acesso_recusado", 403: "acesso_recusado", 404: "modelo_indisponivel"}.get(
-                codigo, "solicitacao_recusada"
+            detalhe = getattr(erro, "details", {})
+            if isinstance(detalhe, dict):
+                erro_detalhado = detalhe.get("error", detalhe)
+                detalhe = erro_detalhado.get("details", []) if isinstance(erro_detalhado, dict) else []
+            chave_invalida = isinstance(detalhe, list) and any(
+                isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID" for item in detalhe
             )
+            if codigo in (401, 403) or chave_invalida:
+                return self._pausar("acesso_recusado", 60)
+            if codigo == 404:
+                return self._pausar("modelo_indisponivel", 60)
+            self.motivo = "solicitacao_recusada"
             return self.resposta_local("O Gemini recusou a consulta. Confira a configuração da IA.", self.motivo)
-        except Exception as erro:
-            print("[GEMINI] Falha de consulta:", type(erro).__name__)
+        except (TimeoutError, TimeoutException):
+            return self._pausar("tempo_esgotado", 10)
+        except (OSError, TransportError):
             return self._pausar("falha_conexao", 5)
+        except Exception as erro:
+            print("[GEMINI] Falha de integração:", type(erro).__name__)
+            return self._pausar("falha_integracao", 15)
+        finally:
+            fechar = getattr(cliente, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception as erro:
+                    print("[GEMINI] Falha ao liberar conexão:", type(erro).__name__)
 
     def _pausar(self, motivo, espera):
         self.motivo = motivo

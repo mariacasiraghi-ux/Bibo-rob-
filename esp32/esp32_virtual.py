@@ -1,3 +1,4 @@
+import logging
 import math
 import threading
 import time
@@ -67,6 +68,10 @@ class ESP32Virtual:
             daemon=True
         )
         self._watchdog.start()
+
+    @property
+    def watchdog_ativo(self):
+        return self._watchdog.is_alive()
 
     def fechar(self):
         with self._condition:
@@ -298,7 +303,7 @@ class ESP32Virtual:
         acao = comando.get("acao")
 
         with self._condition:
-            print("\n[ESP32] Comando recebido!")
+            logging.getLogger(__name__).debug("Comando recebido pelo ESP32 virtual.")
             erro = {"dispositivo": "BIBO", "status": "erro", "estado": self._estado}
             if (self.recarga != "fora" or self.sensores.bateria <= self.monitor_bateria.limite_critico) and (
                 (sistema == "motores" and acao != "parar")

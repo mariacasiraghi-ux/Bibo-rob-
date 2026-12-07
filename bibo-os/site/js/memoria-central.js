@@ -35,7 +35,11 @@ document.addEventListener("DOMContentLoaded", () => {
       linha.append(titulo, corpo, meta);
       const editavel = ["memorias_individuais", "aprendizados"].includes(item.colecao) && typeof d.texto === "string";
       if (editavel) linha.append(botao("Corrigir", async () => {
-        const texto = window.prompt("Corrigir informação", d.texto);
+        const aprendido = d.origem === "aprendizado_confirmado";
+        const texto = window.prompt(
+          aprendido ? "Reescreva a informação corrigida como uma declaração completa." : "Corrigir informação",
+          aprendido ? "" : d.texto
+        );
         if (texto === null || !texto.trim()) return;
         await requisicao(`conta/memorias/${encodeURIComponent(item.id)}`, "PUT", {
           texto: texto.trim(), chave: d.chave || `corrigida:${item.id}`, conta_esperada: conta.id, autorizado: true
@@ -74,14 +78,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("filtroCentralMemoria").addEventListener("change", () => { if (conta) executar(renderizar); });
   $("formEventoCentral").addEventListener("submit", evento => {
     evento.preventDefault(); executar(async () => {
-      const dados = Object.fromEntries(new FormData(evento.currentTarget));
+      const formEvento = evento.currentTarget;
+      const dados = Object.fromEntries(new FormData(formEvento));
       dados.confirmada = dados.confirmada === "on"; dados.autorizado = true; dados.conta_esperada = conta.id;
-      await requisicao("conta/eventos", "POST", dados); evento.currentTarget.reset(); await renderizar();
+      await requisicao("conta/eventos", "POST", dados); formEvento.reset(); await renderizar();
       aviso.textContent = "Acontecimento confirmado e salvo no SQLite.";
     });
   });
   $("exportarMemoriaCentral").addEventListener("click", () => executar(async () => {
-    const dados = await requisicao(`conta/arquivo?conta=${encodeURIComponent(conta.id)}&acao=exportar`);
+    const dados = await requisicao("conta/arquivo", "POST", { acao: "exportar", conta_esperada: conta.id, autorizado: true });
     const arquivo = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
     const link = document.createElement("a"); link.href = URL.createObjectURL(arquivo); link.download = "bibou-meus-dados.json"; link.click(); URL.revokeObjectURL(link.href);
     aviso.textContent = "Exportação dos dados da conta concluída neste navegador.";
@@ -96,14 +101,26 @@ document.addEventListener("DOMContentLoaded", () => {
       const linha = document.createElement("article");
       linha.textContent = `${item.nome} · ${item.integridade ? "íntegro" : "corrompido"} · ${item.propria_conta ? "conta presente" : "conta ausente"}`;
       if (item.integridade && item.propria_conta) linha.append(botao("Restaurar…", async () => {
-        if (!window.confirm(`A restauração substituirá o banco atual. Criará um backup do estado atual. Restaurar ${item.nome}?`)) return;
+        if (!window.confirm(`A restauração substituirá os registros da sua conta. Restaurar ${item.nome}?`)) return;
         await requisicao("conta/backups", "PUT", { backup: item.nome, confirmacao: "RESTAURAR", autorizado: true, conta_esperada: conta.id });
-        conta = null; painel.hidden = true; formulario.hidden = false; aviso.textContent = "Banco restaurado. Entre novamente na conta.";
+        await abrir();
+        aviso.textContent = "Registros da conta restaurados.";
       }));
       destino.append(linha);
     }
     if (!resultado.backups.length) destino.textContent = "Nenhum backup local encontrado.";
   }));
+  for (const [id, acao, confirmacao] of [
+    ["apagarMemoriasCentrais", "apagar_memorias", "APAGAR MEMÓRIAS"],
+    ["apagarHistoricoCentral", "apagar_historico", "APAGAR HISTÓRICO"]
+  ]) {
+    $(id).addEventListener("click", () => executar(async () => {
+      if (window.prompt(`Para excluir permanentemente, digite ${confirmacao}.`) !== confirmacao) return;
+      await requisicao("conta/arquivo", "DELETE", { acao, confirmacao, autorizado: true, conta_esperada: conta.id });
+      await renderizar();
+      aviso.textContent = "Registros excluídos.";
+    }));
+  }
   $("sairMemoriaCentral").addEventListener("click", () => executar(async () => {
     await requisicao("conta/sair", "POST", {}); conta = null; painel.hidden = true; formulario.hidden = false;
     lista.replaceChildren(); aviso.textContent = "Sessão encerrada.";

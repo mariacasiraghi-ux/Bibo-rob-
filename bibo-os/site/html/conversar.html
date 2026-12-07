@@ -211,7 +211,15 @@
               <p class="composer-note">
                 Enter para enviar · Shift + Enter para nova linha
               </p>
+              <strong class="composer-note" id="estadoEscuta" role="status">Microfone desligado</strong>
               <p class="composer-note" id="avisoMicrofone" role="status"></p>
+              <div class="chat-audio-controles" role="group" aria-label="Áudio da conversa">
+                <button type="button" class="chat-audio-icon" id="repetirRespostaBibou"
+                        title="Repetir última resposta" aria-label="Repetir última resposta">↻</button>
+                <button type="button" class="chat-audio-icon" id="pararFalaBibou"
+                        title="Parar fala" aria-label="Parar fala" disabled>■</button>
+                <span class="composer-note" id="estadoFala" role="status"></span>
+              </div>
             </div>
           </section>
 
@@ -276,12 +284,22 @@
               <details>
                 <summary>Voz do BIBOU</summary>
                 <div class="voz-opcoes">
+                <label><input type="checkbox" id="preferirPiperBibou"> Preferir Piper local, se configurado</label>
+                <label for="estiloVozBibou">Estilo da voz</label>
+                <select id="estiloVozBibou">
+                  <option value="">Personalizado</option>
+                  <option value="A">A — Fofo e alegre</option>
+                  <option value="B">B — Pequeno robô simpático</option>
+                  <option value="C">C — Natural e expressivo</option>
+                </select>
                 <label for="vozBibou">Voz disponível</label>
                 <select id="vozBibou"></select>
+                <p>Uma voz marcada como online pode enviar o texto ao serviço de síntese do navegador.</p>
                 <label>Volume <input id="volumeVoz" type="range" min="0" max="1" step="0.05"></label>
                 <label>Velocidade <input id="velocidadeVoz" type="range" min="0.5" max="2" step="0.05"></label>
                 <label>Tonalidade <input id="tonalidadeVoz" type="range" min="0.5" max="2" step="0.01"></label>
                 <button id="demonstrarVoz" type="button">Ouvir demonstração</button>
+                <button id="restaurarVoz" type="button">Restaurar padrões de voz</button>
                 <label><input type="checkbox" id="respostasFaladas"> Ler respostas automaticamente</label>
                 </div>
               </details>
@@ -289,9 +307,10 @@
                 <summary>Ativação</summary>
                 <div class="voz-opcoes">
                 <label><input type="checkbox" id="habilitarEscuta"> Habilitar escuta</label>
-                <label><input type="checkbox" id="palavraVoz"> Ativar pela palavra BIBOU</label>
+                <label><input type="checkbox" id="palavraVoz"> Aguardar “BIBOU” ao ligar o microfone</label>
+                <p>O serviço de reconhecimento do navegador pode processar o áudio online.</p>
                 <p>Abra o microfone no chat para iniciar a escuta. Com a palavra de ativação ligada, diga “BIBOU” antes da mensagem.</p>
-                <strong id="estadoEscuta" role="status">Microfone desligado</strong>
+
                 </div>
               </details>
             </section>

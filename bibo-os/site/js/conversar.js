@@ -37,6 +37,22 @@ document.addEventListener("DOMContentLoaded", () => {
   let pessoaAtiva = pessoas.ativo();
   let conta = null;
   let historicoConta = [];
+  let historicoAnteriorTemporario;
+  let geracaoConversa = 0;
+  let instanciaObservada = null;
+  let publicacaoRosto = null;
+  let conversaConta = null;
+  let versaoConta = 0;
+
+  function invalidarTurno() {
+    geracaoConversa += 1;
+    estadoVozRosto = "espera";
+    publicacaoRosto?.abort();
+    publicacaoRosto = null;
+    respondendo = false;
+    enviar.disabled = false;
+    esconderDigitando();
+  }
   const chaveConta = id => `conta:${id}`;
   let cancelarEscuta = () => {};
   const emojis = window.BibouEmojis;
@@ -112,6 +128,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (conta && pessoa === chaveConta(conta.id)) return historicoConta.slice();
     if (pessoa === pessoas.visitante) return historicoVisitante.slice();
     if (pessoa !== pessoas.anterior) return pessoas.obter(pessoa)?.historico || [];
+    if (historicoAnteriorTemporario) return historicoAnteriorTemporario.slice();
     try {
       const dados = JSON.parse(localStorage.getItem(CHAVE));
 
@@ -142,14 +159,7 @@ document.addEventListener("DOMContentLoaded", () => {
       pessoas.alterarHistorico(pessoa, atualizar);
       return;
     }
-    try {
-      localStorage.setItem(
-        CHAVE,
-        JSON.stringify(atualizar(carregarHistorico(pessoas.anterior)).slice(-LIMITE))
-      );
-    } catch (erro) {
-      console.warn("Não foi possível salvar o chat:", erro);
-    }
+    historicoAnteriorTemporario = atualizar(carregarHistorico(pessoas.anterior)).slice(-LIMITE);
   }
 
   function formatarHora(data = new Date()) {
@@ -166,7 +176,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const rotulosOrigem = {
-    gemini: "Gemini", local: "Local", contingencia: "Contingência"
+    gemini: "Gemini", local: "Local", ia_offline: "IA offline", contingencia: "Contingência"
   };
 
   function criarMensagem(autor, texto, hora, origem) {
@@ -192,7 +202,23 @@ document.addEventListener("DOMContentLoaded", () => {
     horario.textContent = origem && rotulosOrigem[origem] ? `${hora} · ${rotulosOrigem[origem]}` : hora;
 
     conteudo.appendChild(balao);
-    conteudo.appendChild(horario);
+    const meta = document.createElement("div");
+    meta.className = "message-meta";
+    meta.appendChild(horario);
+    conteudo.appendChild(meta);
+    if (autor === "bot" && window.BibouVoz?.falar) {
+      const ouvir = document.createElement("button");
+      ouvir.type = "button";
+      ouvir.className = "chat-audio-icon";
+      ouvir.textContent = "🔊︎";
+      ouvir.title = "Ouvir esta resposta";
+      ouvir.setAttribute("aria-label", "Ouvir esta resposta");
+      const geracao = geracaoConversa;
+      ouvir.addEventListener("click", () => {
+        if (geracao === geracaoConversa) reproduzirResposta(texto);
+      });
+      meta.appendChild(ouvir);
+    }
     linha.appendChild(conteudo);
 
     mensagens.appendChild(linha);
@@ -311,6 +337,7 @@ function avisarParada(texto) {
 
 async function tentarParada(mensagem, pessoa) {
   const visita = sessaoVisitante;
+  const geracao = geracaoConversa;
   try {
     const resposta = await fetch(window.BibouEstado.url("conversar"), {
       method: "POST",
@@ -345,6 +372,8 @@ async function enviarTexto(texto, origemEntrada = "texto") {
   const mensagem = texto.trim();
 
   if (!mensagem) return;
+  if (origemEntrada !== "microfone") cancelarEscuta();
+  window.BibouVoz?.pararFala?.();
   if (respondendo) {
     await tentarParada(mensagem, pessoaAtiva);
     return;
@@ -352,6 +381,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
 
   const pessoa = pessoaAtiva;
   const visita = sessaoVisitante;
+  const geracao = geracaoConversa;
   const contaEnvio = conta;
   const perfil = pessoas.obter(pessoa);
   const contexto = contextoPorPessoa.get(pessoa) || [];
@@ -397,9 +427,11 @@ async function enviarTexto(texto, origemEntrada = "texto") {
   const estilo = perfil?.estilo || (pessoa === pessoas.anterior ? preferencias().usuario.estilo : null);
 
   try {
+    await window.BibouEstado.verificarServidor?.();
+    if (geracao !== geracaoConversa) return;
     // Enviar mensagem ao cerebro Python
     const requisicao = await fetch(
-      window.BibouEstado.url("conversar"),
+      contaEnvio ? "/api/conversar" : window.BibouEstado.url("conversar"),
       {
         method: "POST",
         headers: {
@@ -408,10 +440,11 @@ async function enviarTexto(texto, origemEntrada = "texto") {
         body: JSON.stringify({
           mensagem,
           contexto_local: true,
+          rosto_no_cliente: true,
           origem_entrada: origemEntrada,
           navegador_offline: window.navigator?.onLine === false,
           referencia_comando: referencia,
-          ...(contaEnvio ? { usar_perfil_autenticado: true, conta_esperada: contaEnvio.id }
+          ...(contaEnvio ? { usar_perfil_autenticado: true, conta_esperada: contaEnvio.id, conversa: conversaConta }
             : {
               personalidade: preferencias().usuario.personalidade || "carinhoso",
               estilo: ["fofo", "animado", "objetivo", "calmo"].includes(estilo) ? estilo : "fofo",
@@ -434,10 +467,8 @@ async function enviarTexto(texto, origemEntrada = "texto") {
       }
     );
 
-    const dados = await requisicao.json();
-    if (!requisicao.ok) {
-      throw Object.assign(new Error(dados.erro || "O cérebro recusou a mensagem."), { respostaApi: true, status: requisicao.status });
-    }
+    const dados = await window.BibouConta.lerResposta(requisicao);
+    if (geracao !== geracaoConversa) return;
     if (contaEnvio && conta?.id !== contaEnvio.id) return;
     if (contaEnvio && dados.aviso_historico) avisoConta.textContent = dados.aviso_historico;
     if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
@@ -463,14 +494,21 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     const origem = origensLocais.includes(dados.origem) ? "local" : dados.origem;
     adicionarMensagem("bot", resposta, pessoa, origem,
       dados.comando?.sucesso ? dados.comando.acoes_confirmadas : undefined);
-    window.BibouEstado.consultar?.();
+    if (dados.expressao_conversa && window.BibouEstado.aplicarExpressao) {
+      publicarExpressao(dados.expressao_conversa, contaEnvio);
+    } else {
+      window.BibouEstado.consultar?.();
+    }
     falarResposta(resposta, pessoa);
 
   } catch (erro) {
+    if (geracao !== geracaoConversa) return;
     if (contaEnvio && conta?.id !== contaEnvio.id) return;
     if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
-    console.error("Erro na conversa:", erro);
-
+    if (contaEnvio && [401, 409].includes(erro.status)) {
+      desativarConta("A sessão mudou. Selecione a conta novamente.");
+      return;
+    }
     esconderDigitando();
 
     adicionarMensagem(
@@ -480,18 +518,47 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     );
 
   } finally {
-    respondendo = false;
-    enviar.disabled = false;
-    if (pessoa === pessoaAtiva) entrada.focus();
+    if (geracao === geracaoConversa) {
+      respondendo = false;
+      enviar.disabled = false;
+      if (pessoa === pessoaAtiva) entrada.focus();
+    }
   }
 }
 
-  function falarResposta(resposta, pessoa) {
-    if (pessoa === pessoaAtiva && $("respostasFaladas").checked) {
-      const textoFalado = emojis.paraFala(resposta);
-      if (textoFalado) window.BibouVoz?.falar(textoFalado);
-    }
+  function publicarExpressao(expressao, contaEnvio) {
+    publicacaoRosto?.abort();
+    const controle = new AbortController();
+    publicacaoRosto = controle;
+    fetch(window.BibouEstado.url("rosto"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expressao, conversa: true, ...(contaEnvio && { conta_esperada: contaEnvio.id }) }),
+      signal: AbortSignal.any([controle.signal, AbortSignal.timeout(2500)])
+    }).then(async resposta => {
+      if (!resposta.ok) return;
+      const estado = await resposta.json();
+      if (publicacaoRosto === controle) window.BibouEstado.aplicarExpressao(estado.expressao);
+    }).catch(() => {}).finally(() => {
+      if (publicacaoRosto === controle) publicacaoRosto = null;
+    });
   }
+
+  window.addEventListener("pagehide", () => publicacaoRosto?.abort());
+
+  function reproduzirResposta(resposta) {
+    const textoFalado = emojis.paraFala(resposta);
+    if (textoFalado) window.BibouVoz?.falar(textoFalado);
+  }
+
+  function falarResposta(resposta, pessoa) {
+    if (pessoa === pessoaAtiva && $("respostasFaladas").checked) reproduzirResposta(resposta);
+  }
+
+  $("repetirRespostaBibou").addEventListener("click", () => {
+    const ultima = carregarHistorico().findLast(item => item.autor === "bot");
+    if (ultima) reproduzirResposta(ultima.texto);
+    else $("avisoMicrofone").textContent = "Ainda não há uma resposta para repetir.";
+  });
 
   formulario.addEventListener("submit", evento => {
     evento.preventDefault();
@@ -535,9 +602,9 @@ async function enviarTexto(texto, origemEntrada = "texto") {
   // LIMPAR CONVERSA
 
   limpar.addEventListener("click", () => {
-    if (respondendo) return;
     const confirmar = window.confirm(
-      "Deseja apagar o histórico desta conversa?"
+      conta ? "Limpar a conversa atual? O histórico salvo pode ser excluído na página Memória."
+        : "Deseja limpar esta conversa?"
     );
 
     if (!confirmar) return;
@@ -547,8 +614,11 @@ async function enviarTexto(texto, origemEntrada = "texto") {
       timerResposta = null;
     }
 
-    respondendo = false;
-    enviar.disabled = false;
+    invalidarTurno();
+    cancelarEscuta();
+    window.BibouVoz?.pararFala?.();
+    $("avisoMicrofone").textContent = "";
+    if (conta) conversaConta = window.crypto.randomUUID().replaceAll("-", "");
 
     atualizarHistorico(pessoaAtiva, () => []);
     contextoPorPessoa.delete(pessoaAtiva);
@@ -566,16 +636,37 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     }
   });
 
+  let estadoVozRosto = "espera";
+  window.addEventListener("bibou:voz", evento => {
+    const encerrouFala = estadoVozRosto === "fala" && ["espera", "erro"].includes(evento.detail);
+    estadoVozRosto = evento.detail;
+    if (encerrouFala && !document.hidden) {
+      publicarExpressao("neutro", conta);
+    }
+    atualizarEstadoIA();
+  });
+
   function atualizarEstadoIA() {
+    const leitura = window.BibouEstado?.ultimaLeitura?.();
+    const instancia = leitura?.instancia;
+    if (instancia && instanciaObservada && instancia !== instanciaObservada) {
+      invalidarTurno();
+      cancelarEscuta();
+      window.BibouVoz?.pararFala?.();
+      $("avisoMicrofone").textContent = "A API reiniciou. Você pode continuar a conversa.";
+    }
+    if (instancia) instanciaObservada = instancia;
     const indicador = $("estadoIA");
     if (!indicador) return;
-    const leitura = window.BibouEstado?.ultimaLeitura?.();
     const rosto = $("rostoChat");
-    if (rosto && leitura?.expressao && rosto.dataset.expressao !== leitura.expressao) {
-      const desenho = emojis.criarRosto(leitura.expressao);
+    const expressao = estadoVozRosto === "escuta" ? "curioso"
+      : estadoVozRosto === "processando" ? "calmo" : leitura?.expressao;
+    if (rosto) rosto.dataset.voz = estadoVozRosto;
+    if (rosto && expressao && rosto.dataset.expressao !== expressao) {
+      const desenho = emojis.criarRosto(expressao);
       if (desenho) {
         rosto.replaceChildren(desenho);
-        rosto.dataset.expressao = leitura.expressao;
+        rosto.dataset.expressao = expressao;
       }
     }
     const lema = $("lemaBibou");
@@ -593,14 +684,19 @@ async function enviarTexto(texto, origemEntrada = "texto") {
       solicitacao_recusada: "Gemini recusou a consulta",
       sem_resposta: "Gemini sem resposta válida",
       falha_conexao: "Falha de conexão com Gemini",
+      tempo_esgotado: "O Gemini excedeu o tempo de resposta",
+      falha_integracao: "Falha na integração com o Gemini",
       servico_indisponivel: "Gemini temporariamente indisponível"
     };
     if (window.navigator?.onLine === false) {
       indicador.textContent = "Navegador offline";
       return;
     }
+    const ultimo = ia?.estado === "pronto_para_tentar" && rotulos[ia.ultimo_resultado];
     indicador.textContent = ia
-      ? (rotulos[ia.estado] || "Gemini em contingência") + (ia.espera_segundos > 0 ? ` (${ia.espera_segundos}s)` : "")
+      ? (rotulos[ia.estado] || "Gemini em contingência")
+        + (ia.espera_segundos > 0 ? ` (${ia.espera_segundos}s)` : "")
+        + (ultimo ? ` · Último resultado: ${ultimo}` : "")
       : "Cérebro indisponível";
   }
 
@@ -627,44 +723,55 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     const nova = conta ? chaveConta(conta.id) : pessoas.ativo();
     if (nova === pessoaAtiva) return;
     if (pessoaAtiva === pessoas.visitante) encerrarVisita();
+    invalidarTurno();
     cancelarEscuta();
-    window.speechSynthesis?.cancel();
+    window.BibouVoz?.pararFala?.();
     pessoaAtiva = nova;
+    selecionarAjustesVoz();
+    $("avisoMicrofone").textContent = "";
     propostasGerais = [];
     revisarGeral.hidden = true;
     entrada.value = "";
     limparPreviaEmojis();
     ajustarAltura();
-    esconderDigitando();
     historico = carregarHistorico();
     renderizarHistorico();
   }
 
+  function desativarConta(mensagem = "") {
+    if (!conta) return;
+    contextoPorPessoa.delete(chaveConta(conta.id));
+    conta = null;
+    conversaConta = null;
+    historicoConta = [];
+    usarConta.textContent = "Usar conta local";
+    avisoConta.textContent = mensagem;
+    atualizarPessoa();
+  }
+
+  window.addEventListener("storage", evento => {
+    if (evento.key !== "bibou_sessao_alterada") return;
+    versaoConta += 1;
+    desativarConta("A sessão mudou. Selecione a conta novamente.");
+  });
+
   usarConta.addEventListener("click", async () => {
-    if (respondendo) return;
     if (conta) {
-      contextoPorPessoa.delete(chaveConta(conta.id));
-      conta = null;
-      historicoConta = [];
-      usarConta.textContent = "Usar conta local";
-      avisoConta.textContent = "";
-      atualizarPessoa();
+      desativarConta();
       return;
     }
     usarConta.disabled = true;
+    const versao = ++versaoConta;
     try {
       const registro = await window.BibouConta.requisicao("conta/perfil");
-      const dados = await window.BibouConta.requisicao(`conta/historico?conta=${encodeURIComponent(registro.id)}`);
-      historicoConta = dados.registros.map(item => ({
-        autor: item.dados.role === "user" ? "user" : "bot", texto: item.dados.texto,
-        origem: item.dados.origem === "gemini" ? "gemini" : "local",
-        hora: formatarHora(new Date(item.criado_em))
-      }));
+      if (versao !== versaoConta) return;
+      conversaConta = window.crypto.randomUUID().replaceAll("-", "");
       conta = registro;
       usarConta.textContent = "Voltar ao chat do navegador";
       avisoConta.textContent = `Conta ativa: ${conta.dados.nome}`;
       atualizarPessoa();
     } catch (erro) {
+      if (versao !== versaoConta) return;
       avisoConta.textContent = erro.status === 401 ? "Entre na sua conta local pela página Pessoas." : "A conta local está indisponível.";
     } finally {
       usarConta.disabled = false;
@@ -684,26 +791,21 @@ async function enviarTexto(texto, origemEntrada = "texto") {
   historico = carregarHistorico();
   renderizarHistorico();
   ajustarAltura();
-  cancelarEscuta = window.BibouVoz?.conectar({
-    botao: $("microfoneBibou"),
-    aviso: $("avisoMicrofone"),
-    painel: {
-      permissao: $("permissaoVoz"), diagnostico: $("diagnosticoVoz"), ajuda: $("ajudaVoz"),
-      solicitar: $("solicitarVoz"), entrada: $("entradaVoz"), testar: $("testarVoz"),
-      nivel: $("nivelVoz"), voz: $("vozBibou"), volume: $("volumeVoz"),
-      velocidade: $("velocidadeVoz"), tonalidade: $("tonalidadeVoz"),
-      demonstrar: $("demonstrarVoz"), automatico: $("respostasFaladas"),
-      escuta: $("habilitarEscuta"), palavra: $("palavraVoz"), estado: $("estadoEscuta")
-    },
-    receber: texto => {
-      if (respondendo) {
-        entrada.value = texto;
-        ajustarAltura();
-        tentarParada(texto, pessoaAtiva);
-        return;
-      }
-      enviarTexto(texto.slice(0, entrada.maxLength), "microfone");
+  function selecionarAjustesVoz() {
+    const perfil = conta ? `conta:${conta.id}`
+      : pessoas.obter(pessoaAtiva) ? `navegador:${pessoaAtiva}` : null;
+    window.BibouVoz?.selecionarPerfil?.(perfil);
+  }
+
+  selecionarAjustesVoz();
+  cancelarEscuta = window.BibouVoz?.conectarPainel?.($, async texto => {
+    if (respondendo) {
+      entrada.value = texto;
+      ajustarAltura();
+      await tentarParada(texto, pessoaAtiva);
+      return;
     }
+    await enviarTexto(texto.slice(0, entrada.maxLength), "microfone");
   }) || cancelarEscuta;
 
   console.log("BIBOU OS — Conversar Premium carregado!");

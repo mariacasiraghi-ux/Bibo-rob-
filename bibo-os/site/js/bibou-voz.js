@@ -1,9 +1,21 @@
 (() => {
   "use strict";
 
-  const chave = "bibou_voz_v1";
+  const chaveBase = "bibou_voz_v1";
+  let chave = chaveBase;
+  let falaAtual = null;
+  let motorAlternativo = null;
+  const estilosVoz = Object.freeze({
+    A: { velocidade: 1.10, tonalidade: 1.22, preferencia: "natural" },
+    B: { velocidade: 1.00, tonalidade: 1.13, preferencia: "masculina" },
+    C: { velocidade: 1.04, tonalidade: 1.05, preferencia: "natural" }
+  });
+  let limiteFala = null;
+  let interromperCaptura = () => {};
+  let atualizarSaida = () => {};
+  let atualizarAjustes = () => {};
   const padrao = {
-    voz: "", entrada: "", volume: 1, velocidade: .96, tonalidade: 1.14,
+    voz: "", entrada: "", estiloVoz: "", piper: false, volume: 1, velocidade: 1.05, tonalidade: 1.30,
     automatico: false, escuta: true, palavra: false
   };
 
@@ -13,6 +25,8 @@
       const numero = (valor, base, min, max) =>
         Number.isFinite(valor) ? Math.max(min, Math.min(max, valor)) : base;
       return {
+        piper: dados.piper === true,
+        estiloVoz: Object.hasOwn(estilosVoz, dados.estiloVoz) ? dados.estiloVoz : "",
         voz: typeof dados.voz === "string" ? dados.voz : "",
         entrada: typeof dados.entrada === "string" ? dados.entrada : "",
         volume: numero(dados.volume, padrao.volume, 0, 1),
@@ -38,6 +52,20 @@
     }
   }
 
+  function sinalizarVoz(estado) {
+    if (typeof CustomEvent === "function") window.dispatchEvent(new CustomEvent("bibou:voz", { detail: estado }));
+  }
+
+  function selecionarPerfil(perfil) {
+    const destino = perfil ? `${chaveBase}:${encodeURIComponent(perfil)}` : chaveBase;
+    if (destino === chave) return;
+    interromperCaptura();
+    pararFala();
+    chave = destino;
+    ajustes = preferencias();
+    atualizarAjustes();
+  }
+
   function conectar({ botao, aviso, receber, painel }) {
     const Reconhecimento = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Reconhecimento && !painel) {
@@ -46,11 +74,9 @@
       return;
     }
 
-    const reconhecimento = Reconhecimento ? new Reconhecimento() : {};
-    reconhecimento.lang = "pt-BR";
+    let reconhecimento = null;
     let escutando = false;
-    let cancelado = false;
-    let aguardarMensagem = false;
+    let processando = false;
     let aguardandoPalavra = false;
     const midia = painel && window.navigator?.mediaDevices;
     const disponivel = Boolean(midia?.getUserMedia);
@@ -69,11 +95,11 @@
         granted: "Permitido", denied: "Negado", prompt: "Não solicitado", unavailable: "Indisponível"
       }[estado];
       painel.ajuda.hidden = estado !== "denied" && !bloqueioDetectado;
-      painel.solicitar.disabled = !disponivel || !ajustes.escuta || !!operacao;
-      painel.testar.disabled = !disponivel || !ajustes.escuta ||
+      painel.solicitar.disabled = !disponivel || !ajustes.escuta || !!operacao || !!falaAtual;
+      painel.testar.disabled = !disponivel || !ajustes.escuta || !!falaAtual ||
         (!!operacao && operacao.tipo !== "teste");
       painel.palavra.disabled = !ajustes.escuta || !Reconhecimento;
-      botao.disabled = !disponivel || !Reconhecimento || !ajustes.escuta ||
+      botao.disabled = !!falaAtual || processando || !disponivel || !Reconhecimento || !ajustes.escuta ||
         (operacao?.tipo === "permissao" || operacao?.tipo === "teste");
     }
 
@@ -81,6 +107,7 @@
       if (!painel) return;
       painel.estado.textContent = texto;
       painel.estado.dataset.ativo = String(ativo);
+      if (!falaAtual) sinalizarVoz(processando ? "processando" : ativo ? "escuta" : "espera");
     }
 
     function liberar() {
@@ -105,11 +132,26 @@
     }
 
     function cancelar() {
-      cancelado = true;
-      aguardarMensagem = false;
-      if (escutando) reconhecimento.abort();
+      const anterior = reconhecimento;
+      reconhecimento = null;
+      aguardandoPalavra = false;
+      atualizar(false);
+      anterior?.abort();
       liberar();
     }
+
+    interromperCaptura = cancelar;
+    atualizarSaida = (estado, mensagem) => {
+      sinalizarVoz(estado === "espera" && processando ? "processando" : estado);
+      if (painel) {
+        mostrarPermissao(permissao);
+        if (painel.saida) painel.saida.textContent = mensagem;
+        if (painel.parar) painel.parar.disabled = !falaAtual;
+      } else {
+        botao.disabled = Boolean(falaAtual) || processando;
+        if (estado === "erro") aviso.textContent = mensagem;
+      }
+    };
 
     botao.addEventListener("click", () => {
       if (escutando || operacao?.tipo === "reconhecimento") {
@@ -117,71 +159,102 @@
         aviso.textContent = "";
         return;
       }
-      cancelado = false;
-      aguardandoPalavra = Boolean(painel && ajustes.palavra);
-      window.speechSynthesis?.cancel();
-      const mensagem = aguardandoPalavra ? "Ouvindo… Diga “BIBOU” antes da mensagem."
-        : "Ouvindo… Diga uma mensagem ou comece com “BIBOU”.";
+      if (falaAtual || processando || !ajustes.escuta || document.hidden) return;
+      aguardandoPalavra = ajustes.palavra;
       if (painel) obterAudio("reconhecimento", () => {
         medir();
-        iniciar(mensagem);
+        iniciar();
       });
-      else iniciar(mensagem);
+      else iniciar();
     });
 
-    function iniciar(mensagem) {
+    function iniciar(ativado = false) {
+      const mensagem = aguardandoPalavra ? "Ouvindo… Diga “BIBOU” para ativar."
+        : ativado ? "Ouvindo… Pode falar, BIBOU está ouvindo."
+          : "Ouvindo… Diga uma mensagem ou comece com “BIBOU”.";
       try {
+        const atual = new Reconhecimento();
+        reconhecimento = atual;
+        atual.lang = "pt-BR";
+        atual.interimResults = false;
+        let repetir = false;
+        let ativacao = false;
+        atual.onresult = evento => {
+          if (reconhecimento !== atual) return;
+          const resultado = evento.results[evento.resultIndex];
+          if (!resultado?.[0] || resultado.isFinal === false) return;
+          const transcrito = resultado[0].transcript.trim();
+          const prefixo = /^bibou?(?:[\s,.:!?-]+|$)/iu;
+          if (aguardandoPalavra && !prefixo.test(transcrito)) {
+            repetir = true;
+            aviso.textContent = "Ouvindo… Diga “BIBOU” para ativar.";
+            return;
+          }
+          const texto = transcrito.replace(prefixo, "").trim();
+          aguardandoPalavra = false;
+          repetir = !texto && prefixo.test(transcrito);
+          ativacao = repetir;
+          if (!texto) return;
+
+          processando = true;
+          cancelar();
+          const exibido = `Reconhecido: ${texto}`;
+          aviso.textContent = exibido;
+          statusEscuta("Processando mensagem");
+          botao.disabled = true;
+          (async () => {
+            try {
+              await receber(texto);
+            } catch {
+              aviso.textContent = "Não foi possível enviar a mensagem reconhecida. Você pode digitá-la.";
+            } finally {
+              processando = false;
+              if (painel) mostrarPermissao(permissao);
+              else botao.disabled = Boolean(falaAtual);
+              statusEscuta(ajustes.escuta ? "Microfone desligado" : "Escuta desativada");
+            }
+          })();
+        };
+        atual.onerror = evento => {
+          if (reconhecimento !== atual) return;
+          const mensagens = {
+            "not-allowed": "Permissão negada para o reconhecimento de fala.",
+            "service-not-allowed": "O navegador bloqueou o serviço de reconhecimento de fala.",
+            "audio-capture": "Nenhum microfone disponível para reconhecimento.",
+            "no-speech": "Nenhuma fala detectada. Ative o microfone para tentar novamente.",
+            network: "O serviço de reconhecimento está indisponível. Você pode digitar a mensagem."
+          };
+          repetir = false;
+          if (evento.error === "aborted") return;
+          aviso.textContent = mensagens[evento.error] || "Não foi possível reconhecer a fala. Você pode digitar a mensagem.";
+          if (painel && ["not-allowed", "service-not-allowed"].includes(evento.error)) {
+            bloqueioDetectado = true;
+            painel.diagnostico.textContent = aviso.textContent;
+            painel.ajuda.hidden = false;
+          }
+        };
+        atual.onend = () => {
+          if (reconhecimento !== atual) return;
+          reconhecimento = null;
+          atualizar(false);
+          if (repetir && !document.hidden && ajustes.escuta) {
+            iniciar(ativacao);
+            return;
+          }
+          liberar();
+          if (aviso.textContent.startsWith("Ouvindo")) aviso.textContent = "";
+        };
         const faixa = fluxo?.getAudioTracks()[0];
-        if (faixa) reconhecimento.start(faixa);
-        else reconhecimento.start();
+        if (faixa) atual.start(faixa);
+        else atual.start();
         atualizar(true);
+        statusEscuta(aguardandoPalavra ? "Aguardando BIBOU" : "Ouvindo", true);
         aviso.textContent = mensagem;
       } catch {
-        atualizar(false);
-        liberar();
+        cancelar();
         aviso.textContent = "Não foi possível iniciar o microfone.";
       }
     }
-
-    reconhecimento.onresult = evento => {
-      if (cancelado) return;
-      const transcrito = evento.results[evento.resultIndex][0].transcript.trim();
-      const prefixo = /^bibou?(?:[\s,.:!?-]+|$)/iu;
-      if (aguardandoPalavra && !prefixo.test(transcrito)) {
-        aviso.textContent = "Palavra de ativação não reconhecida. Abra o microfone e diga “BIBOU”.";
-        return;
-      }
-      aguardandoPalavra = false;
-      const texto = transcrito.replace(prefixo, "").trim();
-      aguardarMensagem = !texto && Boolean(transcrito);
-      aviso.textContent = "";
-      if (texto) receber(texto);
-    };
-
-    reconhecimento.onerror = evento => {
-      if (evento.error === "aborted") return;
-      aguardarMensagem = false;
-      aviso.textContent = evento.error === "not-allowed"
-        ? "Permissão negada para o reconhecimento de fala."
-        : evento.error === "service-not-allowed"
-          ? "O navegador bloqueou o serviço de reconhecimento de fala."
-          : "Não foi possível reconhecer a fala. Você pode digitar a mensagem.";
-      if (painel && ["not-allowed", "service-not-allowed"].includes(evento.error)) {
-        bloqueioDetectado = true;
-        painel.diagnostico.textContent = aviso.textContent;
-        painel.ajuda.hidden = false;
-      }
-    };
-    reconhecimento.onend = () => {
-      atualizar(false);
-      if (aguardarMensagem && !cancelado && !document.hidden && (!painel || ajustes.escuta)) {
-        aguardarMensagem = false;
-        iniciar("Ouvindo… Pode falar, BIBOU está ouvindo.");
-        return;
-      }
-      if (operacao?.tipo === "reconhecimento") liberar();
-      if (aviso.textContent.startsWith("Ouvindo")) aviso.textContent = "";
-    };
 
     window.addEventListener("pagehide", cancelar);
     document.addEventListener("visibilitychange", () => {
@@ -215,7 +288,7 @@
     }
 
     async function obterAudio(tipo, continuar) {
-      if (!disponivel || !ajustes.escuta || operacao || escutando || document.hidden) return;
+      if (falaAtual || !disponivel || !ajustes.escuta || operacao || escutando || document.hidden) return;
       const pedido = { tipo };
       operacao = pedido;
       mostrarPermissao(permissao);
@@ -239,15 +312,26 @@
         if (erro.name === "NotAllowedError" || erro.name === "SecurityError") {
           bloqueioDetectado = true;
           mostrarPermissao(permissaoNavegador?.state === "granted" ? "granted" : "denied");
-          painel.diagnostico.textContent = "O acesso foi bloqueado pelo navegador, pelo sistema ou por uma política.";
+          const politica = document.permissionsPolicy || document.featurePolicy;
+          painel.diagnostico.textContent = erro.name === "SecurityError" || politica?.allowsFeature("microphone") === false
+            ? "O microfone foi bloqueado por uma política do navegador ou do computador. Consulte o administrador."
+            : permissaoNavegador?.state === "granted"
+              ? "O acesso foi bloqueado pelo sistema ou por uma política do computador, embora o site tenha permissão."
+              : "Permissão de microfone negada. Confira a permissão do site e as configurações do sistema.";
         } else {
           if (permissao !== "granted" && ["NotFoundError", "NotReadableError"].includes(erro.name)) {
             mostrarPermissao("unavailable");
           }
-          painel.diagnostico.textContent = erro.name === "OverconstrainedError"
-            ? "O microfone selecionado não está disponível. Selecione outro."
-            : "Não foi possível acessar o dispositivo de áudio.";
+          const mensagens = {
+            NotFoundError: "Nenhum microfone disponível foi encontrado.",
+            NotReadableError: "O microfone está ocupado ou o sistema não conseguiu iniciá-lo. Feche outros apps de áudio e tente novamente.",
+            OverconstrainedError: "O microfone selecionado não está disponível. Selecione outro.",
+            AbortError: "O navegador interrompeu a captura. Tente ligar o microfone novamente.",
+            InvalidStateError: "A página não está ativa. Volte a esta aba e tente novamente."
+          };
+          painel.diagnostico.textContent = mensagens[erro.name] || "O navegador falhou ao iniciar a captura de áudio.";
         }
+        if (tipo === "reconhecimento") aviso.textContent = painel.diagnostico.textContent;
         liberar();
       }
     }
@@ -289,9 +373,9 @@
       painel[campo].addEventListener("change", () => {
         salvar(campo, painel[campo].checked);
         if (campo === "automatico" && !ajustes.automatico) {
-          window.speechSynthesis?.cancel();
+          pararFala();
         }
-        if (campo === "escuta" && !ajustes.escuta) {
+        if ((campo === "escuta" && !ajustes.escuta) || campo === "palavra") {
           cancelar();
           aviso.textContent = "";
         }
@@ -304,28 +388,63 @@
     }
 
     function listarVozes() {
-      const vozes = window.speechSynthesis?.getVoices() || [];
-      preencher(painel.voz, vozes.map(voz => [voz.voiceURI, `${voz.name} (${voz.lang})`]),
+      const vozes = vozesBrasileiras();
+      preencher(painel.voz, vozes.map(voz => [voz.voiceURI, `${voz.name}${voz.localService === false ? " · online" : ""}`]),
         "Automática (pt-BR)", ajustes.voz);
       painel.voz.disabled = !vozes.length;
       painel.demonstrar.disabled = !window.speechSynthesis || !window.SpeechSynthesisUtterance;
     }
 
     painel.voz.addEventListener("change", () => salvar("voz", painel.voz.value));
+    painel.piper?.addEventListener("change", () => {
+      pararFala();
+      salvar("piper", painel.piper.checked);
+    });
+    painel.estiloVoz?.addEventListener("change", () => {
+      const estilo = painel.estiloVoz.value;
+      salvar("estiloVoz", estilo);
+      if (Object.hasOwn(estilosVoz, estilo)) {
+        const { velocidade, tonalidade } = estilosVoz[estilo];
+        salvar("velocidade", velocidade);
+        salvar("tonalidade", tonalidade);
+      }
+      atualizarAjustes();
+    });
     painel.demonstrar.addEventListener("click", () => {
-      cancelar();
-      falar("Olá! Eu sou o BIBOU. Que bom conversar com você!");
+      falar("Oi, eu sou o Bibou! Que tal uma ideia nova? Podemos começar agora.");
     });
     window.speechSynthesis?.addEventListener?.("voiceschanged", listarVozes);
-    listarVozes();
-    listarEntradas();
-    mostrarPermissao(permissao);
-    statusEscuta(ajustes.escuta ? "Microfone desligado" : "Escuta desativada");
+    atualizarAjustes = () => {
+      for (const campo of ["automatico", "escuta", "palavra"]) painel[campo].checked = ajustes[campo];
+      for (const campo of ["volume", "velocidade", "tonalidade"]) painel[campo].value = ajustes[campo];
+      if (painel.estiloVoz) painel.estiloVoz.value = ajustes.estiloVoz;
+      if (painel.piper) painel.piper.checked = ajustes.piper;
+      listarVozes();
+      listarEntradas();
+      mostrarPermissao(permissao);
+      statusEscuta(ajustes.escuta ? "Microfone desligado" : "Escuta desativada");
+    };
+    painel.restaurar?.addEventListener("click", () => {
+      cancelar();
+      pararFala();
+      ajustes = { ...padrao };
+      try {
+        window.localStorage?.setItem(chave, JSON.stringify(ajustes));
+      } catch {
+        aviso.textContent = "Padrões restaurados nesta sessão. O navegador bloqueou o armazenamento.";
+      }
+      atualizarAjustes();
+    });
+    painel.parar?.addEventListener("click", pararFala);
+    atualizarAjustes();
+    atualizarSaida("espera", "Pronto para falar");
     if (window.isSecureContext === false) {
-      painel.diagnostico.textContent = "O navegador exige uma página segura. Abra o BIBOU em http://127.0.0.1:5002.";
+      painel.diagnostico.textContent = "O navegador exige uma página segura. Abra o BIBOU pelo servidor local.";
     } else if ((document.permissionsPolicy || document.featurePolicy)?.allowsFeature("microphone") === false) {
       mostrarPermissao("denied");
       painel.diagnostico.textContent = "A política desta página bloqueia o microfone.";
+    } else if (!disponivel) {
+      aviso.textContent = "O navegador não oferece acesso ao microfone neste ambiente. Você pode digitar normalmente.";
     } else if (!Reconhecimento) {
       aviso.textContent = "Reconhecimento de fala indisponível neste navegador.";
     }
@@ -343,31 +462,194 @@
     return cancelar;
   }
 
-  function falar(texto) {
-    const sintetizador = window.speechSynthesis;
-    if (!sintetizador || !window.SpeechSynthesisUtterance) return;
+  function conectarPainel(obter, receber = () => {}) {
+    const ids = {
+      permissao: "permissaoVoz", diagnostico: "diagnosticoVoz", ajuda: "ajudaVoz",
+      solicitar: "solicitarVoz", entrada: "entradaVoz", testar: "testarVoz",
+      nivel: "nivelVoz", voz: "vozBibou", volume: "volumeVoz", velocidade: "velocidadeVoz",
+      tonalidade: "tonalidadeVoz", demonstrar: "demonstrarVoz", automatico: "respostasFaladas",
+      escuta: "habilitarEscuta", palavra: "palavraVoz", estado: "estadoEscuta",
+      piper: "preferirPiperBibou", estiloVoz: "estiloVozBibou", saida: "estadoFala", parar: "pararFalaBibou", restaurar: "restaurarVoz"
+    };
+    return conectar({
+      botao: obter("microfoneBibou"), aviso: obter("avisoMicrofone"), receber,
+      painel: Object.fromEntries(Object.entries(ids).map(([campo, id]) => [campo, obter(id)]))
+    });
+  }
 
-    const fala = new window.SpeechSynthesisUtterance(texto);
-    fala.lang = "pt-BR";
-    fala.pitch = ajustes.tonalidade;
-    fala.rate = ajustes.velocidade;
-    fala.volume = ajustes.volume;
-    const vozes = sintetizador.getVoices();
-    const brasileiras = vozes.filter(voz => /^pt[-_]br$/i.test(voz.lang));
-    fala.voice = vozes.find(voz => voz.voiceURI && voz.voiceURI === ajustes.voz)
-      || brasileiras.find(voz => /natural|neural/i.test(voz.name)) || brasileiras[0] || null;
-    sintetizador.cancel();
-    sintetizador.speak(fala);
+  function textoParaVoz(texto) {
+    return texto.replace(/\[\[bibou:[^\]]*\]\]/gi, " ")
+      .replace(/!?(?:\[([^\]]+)\])\([^)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/<\/?[a-z][^>]*>/gi, " ")
+      .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u200d\ufe0e\ufe0f]/gu, "")
+      .replace(/^[ \t]*(?:[-*>#]+|\d+\.)\s+/gm, "")
+      .replace(/[*_`~#|•]+/g, " ")
+      .replace(/\s+/g, " ").trim();
+  }
+
+  const motorNavegador = {
+    iniciar({ texto, ajustes, iniciou, terminou, falhou }) {
+      const sintetizador = window.speechSynthesis;
+      if (!sintetizador || !window.SpeechSynthesisUtterance) {
+        falhou("A síntese de fala está indisponível neste navegador.");
+        return;
+      }
+      const brasileiras = vozesBrasileiras();
+      const locais = brasileiras.filter(voz => voz.localService !== false);
+      const masculina = locais.find(voz => /masculin[oa]|\bmale\b|\bantonio\b/i.test(voz.name));
+      const natural = locais.find(voz => /natural|neural/i.test(voz.name));
+      const voz = brasileiras.find(voz => voz.voiceURI && voz.voiceURI === ajustes.voz)
+        || (estilosVoz[ajustes.estiloVoz]?.preferencia === "natural" ? natural || masculina : masculina || natural)
+        || locais[0];
+      if (!voz) {
+        falhou("Nenhuma voz local em português brasileiro. Confira as vozes nas configurações.");
+        return;
+      }
+      const fala = new window.SpeechSynthesisUtterance(texto);
+      Object.assign(fala, { lang: "pt-BR", pitch: ajustes.tonalidade, rate: ajustes.velocidade,
+        volume: ajustes.volume, voice: voz, onstart: iniciou, onend: terminou,
+        onerror: () => falhou() });
+      sintetizador.speak(fala);
+    },
+    cancelar() { window.speechSynthesis?.cancel(); }
+  };
+
+  let reproducaoPiper = null;
+  const motorPiper = {
+    async iniciar({ texto, ajustes, iniciou, terminou, falhou }) {
+      if (!window.Audio || !window.URL?.createObjectURL || texto.length > 600) {
+        falhou();
+        return;
+      }
+      const controle = new AbortController();
+      const pendente = { controle, audio: null, url: null };
+      reproducaoPiper = pendente;
+      await window.BibouEstado?.verificarServidor?.();
+      if (reproducaoPiper !== pendente) return;
+      const resposta = await fetch("/api/voz/sintetizar", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ texto, estilo: ajustes.estiloVoz, velocidade: ajustes.velocidade, volume: ajustes.volume }),
+        signal: AbortSignal.any([controle.signal, AbortSignal.timeout(5000)])
+      });
+      if (!resposta.ok || resposta.headers.get("Content-Type")?.split(";")[0] !== "audio/wav") {
+        falhou();
+        return;
+      }
+      const wav = await resposta.blob();
+      if (reproducaoPiper !== pendente) return;
+      pendente.url = window.URL.createObjectURL(wav);
+      const audio = pendente.audio = new window.Audio(pendente.url);
+      audio.onplaying = () => {
+        if (reproducaoPiper === pendente) iniciou();
+      };
+      audio.onended = () => {
+        if (reproducaoPiper !== pendente) return;
+        motorPiper.cancelar();
+        terminou();
+      };
+      audio.onerror = () => {
+        if (reproducaoPiper !== pendente) return;
+        motorPiper.cancelar();
+        falhou();
+      };
+      await audio.play();
+    },
+    cancelar() {
+      const anterior = reproducaoPiper;
+      reproducaoPiper = null;
+      if (!anterior) return;
+      anterior.controle.abort();
+      anterior.audio?.pause();
+      if (anterior.url) window.URL.revokeObjectURL(anterior.url);
+    }
+  };
+
+  function configurarMotorSintese(motor) {
+    if (!motor || typeof motor.iniciar !== "function" || typeof motor.cancelar !== "function") {
+      throw new TypeError("O motor de voz precisa implementar iniciar e cancelar.");
+    }
+    pararFala();
+    motorAlternativo = motor;
+  }
+
+  function falar(conteudo) {
+    const texto = textoParaVoz(conteudo || "");
+    if (!texto || document.hidden) return;
+    interromperCaptura();
+    pararFala();
+    const fala = { motor: motorAlternativo || (ajustes.piper ? motorPiper : motorNavegador), iniciou: false };
+    falaAtual = fala;
+    atualizarSaida("fila", "Preparando fala…");
+
+    function concluir(mensagem, estado = "espera") {
+      if (falaAtual !== fala) return;
+      falaAtual = null;
+      window.clearTimeout?.(limiteFala);
+      atualizarSaida(estado, mensagem);
+    }
+
+    function iniciar(motor) {
+      const falhou = mensagem => {
+        if (falaAtual !== fala || fala.motor !== motor) return;
+        if (motor !== motorNavegador && !fala.iniciou) {
+          fala.motor = motorNavegador;
+          motor.cancelar();
+          iniciar(motorNavegador);
+        } else {
+          concluir(mensagem || "Não foi possível reproduzir a fala. A resposta continua no chat.", "erro");
+        }
+      };
+      try {
+        Promise.resolve(motor.iniciar({
+          texto, ajustes: { ...ajustes },
+          iniciou: () => {
+            if (falaAtual !== fala || fala.motor !== motor) return;
+            fala.iniciou = true;
+            atualizarSaida("fala", "BIBOU está falando…");
+          },
+          terminou: () => {
+            if (fala.motor === motor) concluir("Pronto para falar");
+          },
+          falhou
+        })).catch(() => falhou());
+      } catch {
+        falhou();
+      }
+    }
+
+    limiteFala = window.setTimeout?.(() => {
+      if (falaAtual !== fala) return;
+      concluir("O navegador não concluiu a fala. Tente reproduzir novamente.", "erro");
+      fala.motor.cancelar();
+    }, Math.max(30000, texto.length * 160));
+    iniciar(fala.motor);
+  }
+
+  function vozesBrasileiras() {
+    return (window.speechSynthesis?.getVoices() || []).filter(voz => /^pt[-_]br$/i.test(voz.lang));
   }
 
   function pararFala() {
-    window.speechSynthesis?.cancel();
+    const anterior = falaAtual;
+    falaAtual = null;
+    window.clearTimeout?.(limiteFala);
+    (anterior?.motor || motorNavegador).cancelar();
+    atualizarSaida("espera", "Pronto para falar");
   }
+
+  window.addEventListener("storage", evento => {
+    if (evento.key !== chave) return;
+    interromperCaptura();
+    pararFala();
+    ajustes = preferencias();
+    atualizarAjustes();
+  });
 
   window.addEventListener("pagehide", pararFala);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pararFala();
   });
 
-  window.BibouVoz = { conectar, falar, pararFala };
+  window.BibouVoz = { conectar, conectarPainel, falar, pararFala, selecionarPerfil, configurarMotorSintese };
 })();

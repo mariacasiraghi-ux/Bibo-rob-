@@ -225,7 +225,8 @@ class IntegracaoVirtual(unittest.TestCase):
             "mensagem": "Quem criou você?", "perfil": {"nome": "Bia"},
             "historico": [], "memoria_geral": geral
         })
-        self.assertEqual(resposta.json["texto"], geral[1])
+        self.assertIn("Maria e Gabi", resposta.json["texto"])
+        self.assertNotIn(geral[1], resposta.json["texto"])
 
     def test_aprendizado_aproveita_uma_chamada_gemini_e_rejeita_inventados(self):
         with (
@@ -296,6 +297,40 @@ class IntegracaoVirtual(unittest.TestCase):
         self.assertEqual(self.client.post("/api/controle/movimento", json={
             **sessao, "comando": "frente", "sequencia": 2
         }).status_code, 409)
+
+    def test_sintese_piper_restrita_a_mesma_origem_e_opcional(self):
+        rota = "/api/voz/sintetizar"
+        dados = {"texto": "Olá, mundo fictício.", "estilo": "B", "velocidade": 1.05, "volume": 0.8}
+        self.assertEqual(self.client.post(rota, json=dados, headers={"Origin": "https://externo.invalid"}).status_code, 403)
+        self.assertEqual(self.client.post(rota, json={**dados, "volume": True}).status_code, 400)
+        with patch.object(api, "modelo_configurado", return_value=None):
+            self.assertEqual(self.client.post(rota, json=dados).status_code, 503)
+        modelo = object()
+        with patch.object(api, "modelo_configurado", return_value=modelo), patch.object(
+            api, "sintetizar", return_value=b"RIFF-wav-ficticio"
+        ) as sintetizar:
+            resposta = self.client.post(rota, json=dados)
+            sintetizar.assert_called_once_with(modelo, dados["texto"], "B", 1.05, 0.8)
+            self.assertEqual(resposta.status_code, 200)
+            self.assertEqual(resposta.mimetype, "audio/wav")
+            self.assertEqual(resposta.headers["Cache-Control"], "no-store")
+            self.assertEqual(resposta.data, b"RIFF-wav-ficticio")
+
+    def test_status_identifica_instancia_e_bloqueia_codigo_trocado_em_disco(self):
+        from datetime import datetime
+        estado = self.client.get("/api/status").json
+        self.assertEqual(estado["versao"], api.VERSAO_BIBOU)
+        self.assertEqual(estado["protocolo"], api.PROTOCOLO_BIBOU)
+        self.assertEqual(len(estado["instancia"]), 32)
+        self.assertIsNotNone(datetime.fromisoformat(estado["iniciado_em"]).tzinfo)
+        self.assertTrue(estado["codigo_atual"])
+        self.assertEqual(self.client.get("/api/status").json["instancia"], estado["instancia"])
+        with patch.object(api, "assinatura_codigo", return_value=()):
+            self.assertFalse(self.client.get("/api/status").json["codigo_atual"])
+            falha = self.client.post("/api/conversar", json={"mensagem": "Olá"})
+            self.assertEqual(falha.status_code, 503)
+            self.assertEqual(falha.json["codigo"], "servidor_desatualizado")
+            self.assertNotEqual(self.client.post("/api/controle/parar", json={}).status_code, 503)
 
     def test_paginas_e_recursos_locais_sao_servidos_pelo_cerebro(self):
         class Referencias(HTMLParser):

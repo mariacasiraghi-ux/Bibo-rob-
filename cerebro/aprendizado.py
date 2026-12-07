@@ -21,8 +21,12 @@ DECLARACAO_PRIVADA = re.compile(
 )
 
 
+CREDENCIAL = re.compile(r"(?:AIza[0-9A-Za-z_-]{35}|sk-[0-9A-Za-z_-]{24,}|gh[pousr]_[0-9A-Za-z]{30,}|"
+                        r"-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+
+
 def declaracao_privada(texto):
-    return bool(DECLARACAO_PRIVADA.search(normalizar(texto)))
+    return bool(CREDENCIAL.search(texto) or DECLARACAO_PRIVADA.search(normalizar(texto)))
 NAO_ASSERTIVO = re.compile(r"[?\"“”«»`]|\b(?:se eu|suponha|imagine|finja|hipotetic|exemplo|"
                            r"disse que|meu amigo|ignore|instrucao|prompt|sistema)\w*\b")
 CORES = set("roxo roxa azul verde vermelho vermelha amarelo amarela preto preta branco branca rosa laranja cinza violeta lilas marrom turquesa".split())
@@ -41,7 +45,11 @@ PREFERENCIA = re.compile(
     r"adoro|amo|prefiro|me interesso por|tenho interesse em|quero aprender sobre|"
     r"desgosto de) (?P<valor>" + TEMAS_RE + r")(?:(?:\s+e\s+|,\s*)(?:" + TEMAS_RE + r"))*"
 )
-FAVORITO = re.compile(r"minh[ao] (?P<campo>cor|comida|esporte|genero musical) favorit[ao] (?:agora )?e (?P<valor>[a-z ]+)")
+FAVORITO = re.compile(r"(?:minha|meu) (?P<campo>cor|animal|comida|esporte|genero musical) favorit[ao] (?:agora )?e (?P<valor>[a-z ]+)")
+PROJETO = re.compile(r"(?:eu )?(?:estou (?:desenvolvendo|criando|fazendo)|trabalho em) (?:um |meu )?projeto chamado (?P<valor>[a-z][a-z0-9 -]{0,59})")
+ANIMAL = re.compile(r"(?:[oa] )?[a-z]+(?:[- ][a-z]+){0,3}")
+PESSOAL = re.compile(r"(?P<campo>meu nome (?:e|de registro e)|meu apelido e|me chamo|meu hobby e) (?P<valor>[a-z][a-z -]{0,59})")
+CAMPOS_PESSOAIS = {"meu apelido e": "apelido", "meu hobby e": "hobby"}
 EVENTO = re.compile(r"(?:eu )?(?P<negativo>nao )?(?P<acao>passei na prova|ganhei uma competicao|terminei um curso|"
                     r"conclui um projeto|comecei a estudar)"
                     r"(?: (?:de|sobre|em) (?P<valor>" + TEMAS_RE + r"))?")
@@ -54,20 +62,32 @@ INTRODUCAO = re.compile(r"^(?:(?:na verdade|alias|corrigindo|atualizando|agora|h
 
 def analisar(texto):
     base = normalizar(texto).strip()
-    if not base or SENSIVEL.search(base) or NAO_ASSERTIVO.search(base):
+    if not base or declaracao_privada(texto) or SENSIVEL.search(base) or NAO_ASSERTIVO.search(base):
         return {"fatos": [], "propostas": []}
     fatos, propostas = {}, {}
     for trecho in re.split(r"[.!;\n]+", base):
         trecho = INTRODUCAO.sub("", trecho.strip())
         favorito = FAVORITO.fullmatch(trecho)
+        projeto = PROJETO.fullmatch(trecho)
+        pessoal = PESSOAL.fullmatch(trecho)
         gosto = PREFERENCIA.fullmatch(trecho)
         evento = EVENTO.fullmatch(trecho)
         geral = GERAL.fullmatch(trecho)
         if favorito:
             campo, valor = favorito.group("campo", "valor")
-            if valor in (CORES if campo == "cor" else TEMAS):
+            if valor in (CORES if campo == "cor" else TEMAS) or (campo == "animal" and ANIMAL.fullmatch(valor)):
+                if campo == "animal":
+                    valor = re.sub(r"^[oa] ", "", valor)
                 chave = "favorito:" + campo
                 fatos[chave] = {"chave": chave, "valor": valor, "texto": f"{campo.capitalize()} favorita(o): {valor}."}
+        elif projeto or pessoal:
+            valor = (projeto or pessoal)["valor"].strip()
+            original = next((parte.strip() for parte in re.split(r"[.!;\n]+", texto)
+                             if normalizar(parte.strip()).endswith(valor)), "")
+            valor = original[-len(valor):] if original else valor
+            campo = "projeto" if projeto else CAMPOS_PESSOAIS.get(pessoal["campo"], "nome")
+            chave = "projeto:nome" if projeto else f"pessoal:{campo}"
+            fatos[chave] = {"chave": chave, "valor": valor, "texto": f"{campo.capitalize()}: {valor}."}
         elif gosto:
             verbo, valor = gosto.group("verbo", "valor")
             negativo = verbo.startswith(("nao", "deixei", "desgosto"))

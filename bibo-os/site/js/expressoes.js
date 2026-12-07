@@ -295,24 +295,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // SINCRONIZACAO COM O CEREBRO PYTHON (SEM ALTERAR O SVG ORIGINAL)
   async function publicarRosto(dados) {
+    const versao = ++versaoRosto;
     try {
+      await window.BibouEstado.verificarServidor?.();
       const resposta = await fetch(SERVIDOR_ROSTO, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dados)
+        body: JSON.stringify(dados), signal: AbortSignal.timeout(2000)
       });
       if (!resposta.ok) throw new Error("O cérebro recusou o comando.");
-      if (dados.piscar) ultimaPiscadaRemota = (await resposta.json()).piscada_id;
+      if (dados.piscar) {
+        const estado = await resposta.json();
+        if (versao === versaoRosto) ultimaPiscadaRemota = estado.piscada_id;
+      }
     } catch {
       console.warn("Prévia local ativa. Não foi possível sincronizar o rosto.");
     }
   }
 
+  let consultaRostoAtiva = false;
+  let versaoRosto = 0;
   async function sincronizarComCerebro() {
+    if (document.hidden || consultaRostoAtiva) return;
+    consultaRostoAtiva = true;
+    const versao = versaoRosto;
     try {
-      const resposta = await fetch(SERVIDOR_ROSTO, { cache: "no-store" });
+      const resposta = await fetch(SERVIDOR_ROSTO, { cache: "no-store", signal: AbortSignal.timeout(1500) });
       if (!resposta.ok) return;
       const dados = await resposta.json();
+      if (versao !== versaoRosto) return;
 
       const exp = { normal: "neutro", sonolento: "sono" }[dados.expressao] || dados.expressao;
       if (expressoes[exp] && exp !== ultimaExpressaoRemota) {
@@ -336,8 +347,10 @@ document.addEventListener("DOMContentLoaded", () => {
           piscar();
         }
       }
-    } catch (erro) {
-      // Site segue funcionando manualmente se o Python estiver desligado.
+    } catch {
+      // A prévia local continua disponível sem o cérebro.
+    } finally {
+      consultaRostoAtiva = false;
     }
   }
 

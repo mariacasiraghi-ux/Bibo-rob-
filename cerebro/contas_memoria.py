@@ -5,6 +5,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 from hashlib import sha256
+from functools import lru_cache
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -49,10 +50,16 @@ def criar_conta(banco, usuario, senha, dados):
     return True
 
 
+@lru_cache(maxsize=1)
+def hash_sem_conta():
+    return generate_password_hash(secrets.token_urlsafe(32))
+
+
 def iniciar_sessao(banco, usuario, senha, sessao_anterior):
     with banco.transacao() as conexao:
         conta = conexao.execute("SELECT perfil_id, senha_hash FROM contas WHERE usuario = ?", (usuario,)).fetchone()
-    if conta is None or not check_password_hash(conta["senha_hash"], senha):
+    senha_confere = check_password_hash(conta["senha_hash"] if conta else hash_sem_conta(), senha)
+    if not senha_confere or conta is None:
         return None
     token = secrets.token_urlsafe(32)
     agora = int(time.time())

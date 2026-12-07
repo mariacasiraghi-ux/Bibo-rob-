@@ -4,6 +4,8 @@ import re
 import unicodedata
 from datetime import date
 
+from .conversa_natural import EXPLICAR_PIADA, PEDIDO_PIADA, marco_programacao
+
 
 MUDANCA = re.compile(r"^(?:mudando de assunto|vamos falar de outra coisa|(?:agora )?quero falar de outra coisa|outro assunto|sobre outro assunto)\b")
 RETOMADA = re.compile(
@@ -23,12 +25,12 @@ CONSULTA_ULTIMA_PERGUNTA = re.compile(
     r"^(?:(?:(?:voce )?lembra|(?:pode |poderia )?(?:me )?(?:dizer|diga|lembrar|relembre|repita)) )?"
     r"(?:o que (?:eu )?(?:acabei de perguntar|perguntei(?: (?:agora|antes|por ultimo|ha pouco|na ultima mensagem))?)|"
     r"(?:sobre o que (?:eu )?perguntei(?: por ultimo)?|qual foi a ultima coisa que (?:eu )?perguntei)|"
-    r"qual (?:foi|era) (?:a minha |minha |a )?(?:ultima pergunta|pergunta anterior)|"
+    r"qual (?:foi|era) (?:a minha |minha |a )?(?:ultima pergunta(?: que (?:eu )?fiz)?|pergunta anterior)|"
     r"(?:a minha |minha |a )?(?:ultima pergunta|pergunta anterior))[?!. ]*$"
 )
 CONSULTA_ULTIMA_MENSAGEM = re.compile(
     r"^(?:o que (?:eu )?acabei de (?:dizer|falar|escrever|mandar|enviar)|"
-    r"qual (?:foi|era) (?:a minha |minha |a )?(?:ultima mensagem|mensagem anterior))[?!. ]*$"
+    r"qual (?:foi|era) (?:a minha |minha |a )?(?:ultima mensagem|mensagem anterior)|o que eu (?:disse|falei))[?!. ]*$"
 )
 INICIO_INTERROGATIVO = re.compile(
     r"^(?:qual|quais|quanto|quantos|quanta|quantas|onde|quem|por que|o que|"
@@ -48,11 +50,17 @@ NOME_RECENTE = re.compile(
     r"que (?:vai|vou|tem|sera)|para (?:o|a|os|as))\b|[.!?;,:\n]|$)", re.IGNORECASE
 )
 ASSUNTO_RECENTE = re.compile(r"^(?:sobre o que (?:estavamos|a gente estava) (?:conversando|falando)|"
-                             r"de que (?:estavamos|a gente estava) falando)[?!. ]*$")
+                             r"de que (?:estavamos|a gente estava) falando)(?: antes (?:da|de uma) piada)?[?!. ]*$")
+PROJETO_RECENTE = re.compile(
+    r"(?:(?:voce )?(?:sabe|lembra) )?(?:sobre qual projeto (?:eu )?estou falando|"
+    r"qual (?:era|e) (?:o |aquele )?projeto(?: (?:de que falamos|que (?:eu )?mencionei))?)[?!. ]*$"
+)
+REFERENCIA_GENERICA = re.compile(r"(?:o que (?:e|significa) isso|(?:pode )?explicar isso|e aquele projeto)[?!. ]*$")
 NUMEROS_ESCRITOS = (
     "zero um uma dois duas tres quatro cinco seis sete oito nove dez onze doze treze catorze quatorze "
     "quinze dezesseis dezessete dezoito dezenove vinte trinta quarenta cinquenta sessenta setenta oitenta noventa cem"
 ).split()
+CONSULTA_APRENDIZADO = re.compile(r"^o que (?:voce )?aprendeu sobre mim[?!. ]*$")
 COMUNS = set("""
 a ao aos as ate com como da das de dela dele do dos e em entre era essa esse esta este eu foi
 isso ja la mais me meu minha minhas muito na nas nao no nos nossa nosso o os onde ou para pela
@@ -110,6 +118,7 @@ def historico_do_assunto(mensagem, historico):
 def lembrancas_relevantes(mensagem, registros, hoje=None):
     hoje = hoje or date.today()
     consulta = termos(mensagem)
+    resumo = CONSULTA_APRENDIZADO.fullmatch(normalizar_mensagem(mensagem))
     vistos = set()
     pontuados = []
     for registro in sorted(registros, key=lambda item: (item["atualizado_em"], item.get("ordem", 0)), reverse=True):
@@ -131,17 +140,17 @@ def lembrancas_relevantes(mensagem, registros, hoje=None):
         assuntos = dados.get("assuntos")
         tags = termos(" ".join(tag for tag in assuntos if isinstance(tag, str))) if isinstance(assuntos, list) else set()
         pontos = len(consulta & (termos(texto) | termos(chave))) + 2 * len(consulta & tags)
-        if pontos:
+        if pontos or (resumo and dados.get("origem") == "aprendizado_confirmado"):
             pontuados.append((pontos, texto[:500]))
     return [texto for _, texto in sorted(pontuados, key=lambda item: item[0], reverse=True)[:4]]
 
 
 def consulta_memoria(mensagem):
-    return bool(CONSULTA.match(normalizar(mensagem).strip()))
+    return bool(CONSULTA.match(normalizar(mensagem).strip()) or CONSULTA_APRENDIZADO.fullmatch(normalizar_mensagem(mensagem)))
 
 
 def consulta_memoria_explicita(mensagem):
-    return bool(CONSULTA_EXPLICITA.match(normalizar_mensagem(mensagem)))
+    return bool(CONSULTA_EXPLICITA.match(normalizar_mensagem(mensagem)) or CONSULTA_APRENDIZADO.fullmatch(normalizar_mensagem(mensagem)))
 
 
 def consulta_recente(mensagem, historico, *, referencias=True):
@@ -150,7 +159,9 @@ def consulta_recente(mensagem, historico, *, referencias=True):
     ultima_pergunta = referencias and CONSULTA_ULTIMA_PERGUNTA.fullmatch(texto)
     ultima_mensagem = referencias and CONSULTA_ULTIMA_MENSAGEM.fullmatch(texto)
     assunto = referencias and ASSUNTO_RECENTE.fullmatch(texto)
-    if not (assunto or pergunta_especifica or ultima_pergunta or ultima_mensagem or CONSULTA_RECENTE.fullmatch(texto)):
+    projeto = referencias and PROJETO_RECENTE.fullmatch(texto)
+    referencia = referencias and REFERENCIA_GENERICA.fullmatch(texto)
+    if not (projeto or referencia or assunto or pergunta_especifica or ultima_pergunta or ultima_mensagem or CONSULTA_RECENTE.fullmatch(texto)):
         return None
     mensagens = (item["texto"] for item in reversed(historico_desde_mudanca(historico)) if item["role"] == "user")
     if ultima_pergunta:
@@ -161,16 +172,39 @@ def consulta_recente(mensagem, historico, *, referencias=True):
         if anterior is None:
             return "Ainda não encontrei uma pergunta anterior nesta conversa."
         return f"Sua última pergunta foi: “{anterior[:500]}”"
+    if projeto or (referencia and "projeto" in texto):
+        for anterior in mensagens:
+            if marco_programacao(anterior):
+                return "Você falou da programação do BIBOU. É o projeto que aparece nessa conversa."
+            normalizado = normalizar_mensagem(anterior)
+            if re.search(r"\bprojeto\b", normalizado) and not anterior.rstrip().endswith("?"):
+                nomes = list(NOME_RECENTE.finditer(anterior))
+                if len(nomes) == 1:
+                    return f"Você mencionou o projeto {nomes[0]['nome'].strip()[:100]}."
+                if not INICIO_INTERROGATIVO.match(normalizado):
+                    return f"Você mencionou este projeto na conversa: “{anterior[:500]}”"
+        return "Não encontrei um projeto identificado nesta conversa. Qual projeto você tem em mente?"
     if assunto:
+        if "antes da piada" in texto or "antes de uma piada" in texto:
+            mensagens = list(mensagens)
+            indice = next((i for i, item in enumerate(mensagens)
+                           if PEDIDO_PIADA.fullmatch(normalizar_mensagem(item).strip(" .!?"))), None)
+            mensagens = mensagens[indice + 1:] if indice is not None else []
+            marco = next((item for item in mensagens if marco_programacao(item)), None)
+            if marco:
+                return f"Antes da piada, estávamos falando da programação do BIBOU. Você disse: “{marco[:500]}”"
         anterior = next((item for item in mensagens if termos(item)
                          and not CONSULTA_ULTIMA_PERGUNTA.fullmatch(normalizar_mensagem(item))
-                         and not CONSULTA_ULTIMA_MENSAGEM.fullmatch(normalizar_mensagem(item))), None)
+                         and not CONSULTA_ULTIMA_MENSAGEM.fullmatch(normalizar_mensagem(item))
+                         and not EXPLICAR_PIADA.fullmatch(normalizar_mensagem(item).strip(" .!?"))), None)
         return (f"O assunto mais recente veio desta mensagem: “{anterior[:500]}”"
                 if anterior else "Ainda não encontrei um assunto anterior nesta conversa.")
     mensagens = list(mensagens)
     anterior = mensagens[0] if mensagens else None
     if anterior is None:
         return "Ainda não tenho mensagens anteriores nesta conversa."
+    if referencia:
+        return f"Se você está se referindo à mensagem anterior, você disse: “{anterior[:500]}”"
     if ultima_mensagem:
         return f"Sua última mensagem foi: “{anterior[:500]}”"
     quantidade = re.match(r"^(?:quanto|quantos|quanta|quantas) (\w+)", texto) if pergunta_especifica else None

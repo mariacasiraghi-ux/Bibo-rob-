@@ -17,6 +17,7 @@
 
   <script src="../js/bibou-preferencias.js" defer></script>
   <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/bibou-conta.js" defer></script>
   <script src="../js/pessoas-conta.js" defer></script>
   <script src="../js/pessoas.js" defer></script>
@@ -121,6 +122,14 @@
               <div id="categoriasCopiarContaBibou"></div>
               <button type="submit" class="memory-secondary-button">Autorizar cópia para minha conta</button>
             </form>
+            <details>
+              <summary>Excluir minha conta</summary>
+              <form id="formApagarContaBibou" class="memory-form">
+                <label>Digite APAGAR MINHA CONTA<input name="confirmacao" required></label>
+                <label>Senha atual<input name="senha" type="password" autocomplete="current-password" maxlength="128" required></label>
+                <button type="submit" class="memory-danger-button">Excluir conta</button>
+              </form>
+            </details>
             <button type="button" id="sairContaBibou" class="memory-secondary-button">Sair da conta</button>
           </div>
           <p id="avisoContaBibou" role="status"></p>

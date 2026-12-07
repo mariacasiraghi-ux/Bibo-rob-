@@ -45,6 +45,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (enviando) return;
     enviando = true;
     try {
+      await window.BibouEstado.verificarServidor?.();
       const resposta = await fetch(window.BibouEstado.url(recurso), {
         method: "POST",
         headers: { "Content-Type": "application/json" },

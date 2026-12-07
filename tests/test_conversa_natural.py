@@ -253,3 +253,33 @@ class NaturalidadeVirtual(unittest.TestCase):
             self.assertEqual(conteudo[0].parts[0].text, "Quero saber sobre geologia.")
             self.assertIn("Duda", conteudo[-1].parts[1].text)
             self.assertNotIn("Gabi", str(conteudo))
+
+
+class ConversaSocialOffline(unittest.TestCase):
+    def test_noticias_cortesias_e_reciprocidade_ficam_locais(self):
+        from cerebro import api
+        cliente = api.app.test_client()
+        frases = ("estou bem e você?", "Tô ótima, obrigada! E você, como vai?",
+                  "tenho uma notícia", "Olha, trouxe uma novidade para te contar.",
+                  "que coisa boa tenho uma noticia", "Posso te contar uma coisa?",
+                  "Valeu pela ajuda!", "Até mais, BIBOU!", "Pode me contar uma piada?")
+        with patch.object(api.bibo.inteligencia, "responder", side_effect=AssertionError("rede")):
+            for frase in frases:
+                with self.subTest(frase=frase):
+                    resposta = cliente.post("/api/conversar", json={"mensagem": frase,
+                                              "navegador_offline": True}).json
+                    self.assertEqual(resposta["origem"], "personalidade_local")
+                    self.assertNotIn("online", resposta["texto"])
+
+    def test_conversa_web_entrega_expressao_sem_mudar_rosto_antes_do_aceite(self):
+        from cerebro import api
+        cliente = api.app.test_client()
+        rosto = cliente.get("/api/rosto").json
+        resposta = cliente.post("/api/conversar", json={"mensagem": "Tenho uma notícia.",
+                                   "rosto_no_cliente": True, "navegador_offline": True}).json
+        self.assertIn("expressao_conversa", resposta)
+        self.assertEqual(cliente.get("/api/rosto").json["expressao"], rosto["expressao"])
+        estado = cliente.post("/api/rosto", json={"expressao": resposta["expressao_conversa"]})
+        self.assertEqual(estado.status_code, 200)
+        self.assertEqual(cliente.get("/api/rosto").json["expressao"], resposta["expressao_conversa"])
+        cliente.post("/api/rosto", json={"expressao": rosto["expressao"]})

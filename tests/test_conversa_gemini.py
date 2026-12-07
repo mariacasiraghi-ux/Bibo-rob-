@@ -60,6 +60,37 @@ class ConversaGemini(unittest.TestCase):
         self.assertEqual(self.mensagem("Duda", pergunta)["origem"], "gemini")
         self.assertEqual(self.gerar.call_args.kwargs["contents"][-1].parts[0].text, pergunta.strip())
 
+    def test_conexao_transitoria_faz_uma_unica_nova_tentativa(self):
+        self.gerar.side_effect = [ia_gemini.ConnectError("fictício"), SimpleNamespace(text="Resposta útil.")]
+        self.assertEqual(self.mensagem()["origem"], "gemini")
+        self.assertEqual(self.gerar.call_count, 2)
+        self.assertEqual(api.app.test_client().get("/api/status").json["gemini"]["ultimas_tentativas"], 2)
+        self.relogio.sleep.assert_called_once_with(0.25)
+        eventos = api.app.test_client().get("/api/status").json["gemini"]["consultas_recentes"]
+        self.assertEqual(set(eventos[-1]), {"em", "resultado", "tentativas", "latencia_ms"})
+        self.assertEqual(eventos[-1]["tentativas"], 2)
+        self.assertEqual(eventos[-1]["resultado"], "disponivel")
+
+    def test_resposta_seguida_de_timeout_preserva_local_e_fecha_cliente(self):
+        self.assertEqual(self.mensagem("Gabi")["origem"], "gemini")
+        self.gerar.side_effect = TimeoutError
+        self.assertEqual(self.mensagem("Gabi")["motivo_ia"], "tempo_esgotado")
+        self.assertEqual(self.cliente.return_value.close.call_count, 2)
+        self.assertEqual(self.mensagem("Gabi", "Que coisa boa, tenho uma notícia!")["origem"], "personalidade_local")
+        self.assertEqual(self.mensagem("Gabi", "Estou bem e você?")["origem"], "personalidade_local")
+        self.assertEqual(self.gerar.call_count, 2)
+        self.assertEqual(self.mensagem()["motivo_ia"], "tempo_esgotado")
+        self.assertEqual(self.gerar.call_count, 2)
+
+    def test_autenticacao_modelo_e_transporte_sao_diagnosticos_distintos(self):
+        erros = [(ClientError(400, {"error": {"details": [{"reason": "API_KEY_INVALID"}]}}), "acesso_recusado"),
+                 (ClientError(404, {}), "modelo_indisponivel"), (ConnectionError(), "falha_conexao")]
+        for erro, motivo in erros:
+            with self.subTest(motivo=motivo):
+                self.gerar.side_effect = erro
+                self.assertEqual(self.mensagem()["motivo_ia"], motivo)
+                self.relogio.monotonic.return_value += 61
+
     def test_limite_respeita_retry_info_e_recupera_com_outro_perfil(self):
         self.gerar.side_effect = ClientError(429, {"error": {"details": [{
             "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "12.5s"

@@ -11,11 +11,16 @@ const elementos = new Map();
 const eventosJanela = new Map();
 const armazenamento = new Map();
 let iniciarChat;
+let liberarResposta;
+let receberVoz;
+const falas = [];
+let pararFala = 0;
+let leituraSimulada;
 function elemento() {
   const eventos = new Map();
   return {
     children: [], style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
-    value: "", checked: false, setAttribute() {}, focus() {}, remove() {},
+    value: "", maxLength: 2000, checked: false, setAttribute() {}, focus() {}, remove() {},
     append(...filhos) { this.children.push(...filhos); },
     appendChild(filho) { this.append(filho); },
     replaceChildren(...filhos) { this.children = filhos; },
@@ -37,13 +42,25 @@ const localStorage = {
   setItem: (chave, valor) => armazenamento.set(chave, valor)
 };
 const window = {
+  confirm: () => true,
   localStorage, crypto: { randomUUID }, navigator: { onLine: true },
   addEventListener: (nome, acao) => eventosJanela.set(nome, acao),
   dispatchEvent: evento => eventosJanela.get(evento.type)?.(evento),
   matchMedia: () => ({ addEventListener() {} }),
-  BibouEstado: { url: rota => "/api/" + rota },
+  BibouVoz: {
+    conectarPainel: (_, receber) => { receberVoz = receber; return () => {}; },
+    falar: texto => falas.push(texto),
+    pararFala: () => { pararFala += 1; }
+  },
+  BibouEstado: {
+    url: rota => "/api/" + rota,
+    consultar: () => window.dispatchEvent({ type: "bibou:estado" }),
+    ultimaLeitura: () => leituraSimulada
+  },
   BibouEmojis: {
     conectar: () => () => {},
+    paraFala: texto => texto,
+    criarRosto: expressao => ({ expressao }),
     renderizar: (balao, texto) => { balao.textContent = texto; }
   }
 };
@@ -54,6 +71,12 @@ const ambiente = {
     avisar({ rota, metodo: opcoes.method || "GET", dados: opcoes.body ? JSON.parse(opcoes.body) : undefined });
     const { value } = await entradaAPI.next();
     const { status, resposta } = JSON.parse(value);
+    if (opcoes.body && JSON.parse(opcoes.body).mensagem === "Mensagem atrasada fictícia") {
+      await new Promise(resolve => { liberarResposta = resolve; });
+    }
+    if (rota === "/api/conversar" && resposta?.expressao) {
+      leituraSimulada = { expressao: resposta.expressao };
+    }
     return { ok: status === 200, json: async () => resposta };
   }
 };
@@ -83,13 +106,52 @@ async function executar() {
       await new Promise(resolve => setTimeout(resolve, 5));
     }
   }
+  if (["limpar-conta", "trocar-conta"].includes(process.argv[2])) {
+    window.navigator.onLine = false;
+    const botaoConta = document.getElementById("usarContaBibou");
+    await botaoConta.emitir("click");
+    document.getElementById("respostasFaladas").checked = true;
+    document.getElementById("entradaMensagem").value = "Mensagem atrasada fictícia";
+    document.getElementById("formConversa").emitir("submit", { preventDefault() {} });
+    const limite = Date.now() + 5000;
+    while (!liberarResposta) {
+      if (Date.now() > limite) throw new Error("A resposta atrasada não chegou ao teste.");
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const cancelamentosAnteriores = pararFala;
+    if (process.argv[2] === "limpar-conta") {
+      document.getElementById("limparConversa").emitir("click");
+    } else {
+      await botaoConta.emitir("click");
+      await botaoConta.emitir("click");
+    }
+    liberarResposta();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    function contemAtrasada(e) {
+      return e.textContent?.includes("atrasada") || e.children.some(contemAtrasada);
+    }
+    const exibiuAtrasada = contemAtrasada(document.getElementById("mensagens"));
+    await enviar("O que acabei de dizer?");
+    avisar({ concluido: true, exibiuAtrasada, falouApenasRespostaAtual: falas.length === 1,
+      cancelouFala: pararFala > cancelamentosAnteriores });
+    return;
+  }
   if (process.argv[2] === "conta") {
     window.navigator.onLine = false;
     await document.getElementById("usarContaBibou").emitir("click");
     await enviar("BIBOU, você se lembra qual é a minha cor favorita?");
-    await enviar("A maquete terá quatro janelas.");
+    const botaoOuvir = document.getElementById("mensagens").children.at(-1).children.at(-1).children.at(-1).children.at(-1);
+    botaoOuvir.emitir("click");
+    document.getElementById("repetirRespostaBibou").emitir("click");
+    document.getElementById("respostasFaladas").checked = true;
+    await receberVoz("A maquete terá quatro janelas.");
     await enviar("Quantas janelas eu disse que a maquete teria?");
-    avisar({ concluido: true, persistiuNoNavegador: [...armazenamento.values()].some(valor => valor.includes("quatro janelas")) });
+    const expressao = document.getElementById("rostoChat").dataset.expressao;
+    const antesDoLogout = pararFala;
+    window.dispatchEvent({ type: "storage", key: "bibou_sessao_alterada" });
+    botaoOuvir.emitir("click");
+    avisar({ concluido: true, falas, expressao, cancelouNoLogout: pararFala > antesDoLogout,
+      persistiuNoNavegador: [...armazenamento.values()].some(valor => valor.includes("quatro janelas")) });
     return;
   }
   if (process.argv[2] === "ultima-pergunta") {

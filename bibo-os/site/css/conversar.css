@@ -510,42 +510,6 @@
   min-width: 0;
 }
 
-.voz-config h3 { margin: 0 0 .5rem; }
-.voz-config details {
-  min-width: 0;
-  margin: 0 0 .4rem;
-  border: 1px solid #ffffff20;
-  border-radius: .7rem;
-}
-.voz-config details:last-child { margin-bottom: 0; }
-.voz-config summary { padding: .55rem .65rem; color: #e0bdff; cursor: pointer; }
-.voz-opcoes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: .45rem;
-  padding: 0 .65rem .65rem;
-}
-.voz-opcoes > * { min-width: 0; overflow-wrap: anywhere; }
-.voz-config p, .voz-config label { margin: 0; font-size: .8rem; }
-.voz-config select, .voz-config button {
-  width: 100%;
-  max-width: 100%;
-  padding: .45rem;
-  color: #f5f1fa;
-  background: #2a2534;
-  border: 1px solid #ffffff3a;
-  border-radius: .45rem;
-}
-.voz-config button:disabled, .voz-config select:disabled { opacity: .55; }
-.voz-config meter, .voz-config input[type="range"] {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-}
-.voz-config input { accent-color: #b99be2; }
-.voz-config #estadoEscuta[data-ativo="true"] { color: #b9eacb; }
-
 .conversar-premium .companion-card,
 .conversar-premium .conversation-tip {
   padding: 14px;
@@ -815,3 +779,36 @@
   background: #2a2534;
 }
 #revisarMemoriaGeral { margin-top: .4rem; padding: .3rem .55rem; }
+
+#rostoChat[data-voz="escuta"],
+#rostoChat[data-voz="processando"],
+#rostoChat[data-voz="fala"] {
+  outline: 2px solid #b99be2;
+  outline-offset: 3px;
+}
+
+.message-meta, .chat-audio-controles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-audio-icon {
+  color: #d7b9f5;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  min-width: 26px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.chat-audio-icon:hover, .chat-audio-icon:focus-visible {
+  border-color: #b99be2;
+  background: #b99be226;
+}
+
+.chat-audio-icon:disabled {
+  opacity: .45;
+  cursor: default;
+}

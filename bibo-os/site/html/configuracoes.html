@@ -18,6 +18,8 @@
   <script src="../js/bibou-estado.js" defer></script>
   <script src="../js/bibou-preferencias.js" defer></script>
   <script src="../js/bibou-conta.js" defer></script>
+  <script src="../js/bibou-pessoas.js" defer></script>
+  <script src="../js/bibou-voz.js" defer></script>
   <script src="../js/configuracao.js" defer></script>
 </head>
 
@@ -232,6 +234,75 @@
               <span>✦</span>
               <p>O BIBOU OS está sendo preparado para se tornar a central de controle do nosso robô companheiro.</p>
             </div>
+          </section>
+
+            <section class="config-panel voz-config" aria-labelledby="tituloVoz">
+              <h2 id="tituloVoz">Voz do BIBOU</h2>
+              <p id="perfilVoz" role="status">Carregando preferências de voz…</p>
+              <div id="controlesVoz" inert>
+              <p id="estadoFala" role="status"></p>
+              <button id="pararFalaBibou" class="config-secondary" type="button" disabled>Parar fala</button>
+              <details>
+                <summary>Microfone</summary>
+                <div class="voz-opcoes">
+                <p>Permissão <strong id="permissaoVoz" role="status">Verificando…</strong></p>
+                <p id="diagnosticoVoz"></p>
+                <p id="ajudaVoz" hidden>Na barra de endereço, abra as permissões do site e verifique o microfone. No Windows, confira Configurações → Privacidade e segurança → Microfone. Se a opção for gerenciada, fale com o administrador.</p>
+                <button id="solicitarVoz" type="button">Solicitar permissão</button>
+                <label for="entradaVoz">Dispositivo de entrada</label>
+                <select id="entradaVoz"></select>
+                <p id="infoEntradaVoz">A seleção é usada no teste e no reconhecimento quando o navegador aceita uma faixa de áudio.</p>
+                <button id="testarVoz" type="button">Testar microfone</button>
+                <meter id="nivelVoz" min="0" max="1" value="0" aria-label="Nível de captação de áudio"></meter>
+                <p>Reconhecimento em português brasileiro.</p>
+                </div>
+              </details>
+              <details>
+                <summary>Voz do BIBOU</summary>
+                <div class="voz-opcoes">
+                <label><input type="checkbox" id="preferirPiperBibou"> Preferir Piper local, se configurado</label>
+                <label for="estiloVozBibou">Estilo da voz</label>
+                <select id="estiloVozBibou">
+                  <option value="">Personalizado</option>
+                  <option value="A">A — Fofo e alegre</option>
+                  <option value="B">B — Pequeno robô simpático</option>
+                  <option value="C">C — Natural e expressivo</option>
+                </select>
+                <label for="vozBibou">Voz disponível</label>
+                <select id="vozBibou"></select>
+                <p>Uma voz marcada como online pode enviar o texto ao serviço de síntese do navegador.</p>
+                <label>Volume <input id="volumeVoz" type="range" min="0" max="1" step="0.05"></label>
+                <label>Velocidade <input id="velocidadeVoz" type="range" min="0.5" max="2" step="0.05"></label>
+                <label>Tonalidade <input id="tonalidadeVoz" type="range" min="0.5" max="2" step="0.01"></label>
+                <button id="demonstrarVoz" type="button">Ouvir demonstração</button>
+                <button id="restaurarVoz" type="button">Restaurar padrões de voz</button>
+                <label><input type="checkbox" id="respostasFaladas"> Ler respostas automaticamente</label>
+                </div>
+              </details>
+              <details>
+                <summary>Ativação</summary>
+                <div class="voz-opcoes">
+                <label><input type="checkbox" id="habilitarEscuta"> Habilitar escuta</label>
+                <label><input type="checkbox" id="palavraVoz"> Aguardar “BIBOU” ao ligar o microfone</label>
+                <p>O serviço de reconhecimento do navegador pode processar o áudio online.</p>
+                <button id="microfoneBibou" class="config-secondary" type="button" aria-pressed="false">Testar reconhecimento</button>
+                <strong id="estadoEscuta" role="status">Microfone desligado</strong>
+                <p id="avisoMicrofone" role="status"></p>
+                </div>
+              </details>
+              </div>
+            </section>
+
+          <section class="config-panel" aria-labelledby="tituloDiagnostico">
+            <h2 id="tituloDiagnostico">Diagnóstico do BIBOU</h2>
+            <button type="button" class="config-secondary" id="consultarDiagnostico">Atualizar diagnóstico</button>
+            <button type="button" class="config-secondary" id="verificarIntegridade" hidden>Verificar integridade completa</button>
+            <p id="avisoDiagnostico" role="status"></p>
+            <dl id="resultadoDiagnostico" class="config-system-list"></dl>
+            <details id="painelLogs" hidden>
+              <summary>Eventos operacionais recentes</summary>
+              <pre id="eventosDiagnostico"></pre>
+            </details>
           </section>
 
           <section class="config-panel">

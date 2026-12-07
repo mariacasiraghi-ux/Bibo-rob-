@@ -8,6 +8,89 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const $ = id => document.getElementById(id);
   const CHAVE = "bibou_os_configuracoes_v1";
+  let versaoPerfilVoz = 0;
+  const cancelarEscutaVoz = window.BibouVoz?.conectarPainel($);
+
+  async function atualizarPerfilVoz() {
+    const versao = ++versaoPerfilVoz;
+    cancelarEscutaVoz?.();
+    window.BibouVoz?.pararFala();
+    $("controlesVoz").inert = true;
+    $("perfilVoz").textContent = "Carregando preferências de voz…";
+    let conta;
+    try {
+      conta = await window.BibouConta.requisicao("conta/perfil");
+    } catch (erro) {
+      if (versao !== versaoPerfilVoz) return;
+      if (erro.status !== 401) {
+        $("perfilVoz").textContent = "Conta indisponível. Abra Configurações pelo servidor local do BIBOU.";
+        return;
+      }
+    }
+    if (versao !== versaoPerfilVoz) return;
+    const pessoas = window.BibouPessoas;
+    const perfil = pessoas?.obter(pessoas.ativo());
+    window.BibouVoz?.selecionarPerfil(conta ? `conta:${conta.id}` : perfil ? `navegador:${perfil.id}` : null);
+    $("perfilVoz").textContent = conta ? `Preferências de voz de ${conta.dados.nome}`
+      : perfil ? `Preferências de voz de ${perfil.nome}` : "Preferências de voz deste navegador";
+    $("avisoMicrofone").textContent = "";
+    $("controlesVoz").inert = false;
+  }
+
+  window.addEventListener("storage", evento => {
+    if (evento.key === "bibou_sessao_alterada") atualizarPerfilVoz();
+  });
+  atualizarPerfilVoz();
+
+  const consultarDiagnostico = $("consultarDiagnostico");
+  const verificarIntegridade = $("verificarIntegridade");
+  async function carregarDiagnostico(completo = false) {
+    consultarDiagnostico.disabled = verificarIntegridade.disabled = true;
+    $("avisoDiagnostico").textContent = "Consultando a API local…";
+    try {
+      const rota = completo ? "/api/diagnostico?integridade=completa" : "/api/diagnostico";
+      const resposta = await fetch(rota, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      const dados = await window.BibouConta.lerResposta(resposta);
+      const simNao = valor => valor ? "Sim" : "Não";
+      const linhas = [
+        ["Versão", dados.versao],
+        ["Início da API", new Date(dados.iniciado_em).toLocaleString("pt-BR")],
+        ["Instância", dados.instancia],
+        ["Código em dia", simNao(dados.codigo_atual)],
+        ["Modo", dados.modo],
+        ["Simulador conectado", simNao(dados.simulador.conectado)],
+        ["Watchdog virtual", simNao(dados.watchdog)],
+        ["Banco local", ({ integro: "Íntegro", ausente: "Ainda ausente",
+          inconsistente: "Inconsistente", indisponivel: "Indisponível" })[dados.sqlite.estado]],
+        ["Backups locais", dados.backups_locais],
+        ["Gemini", dados.gemini.estado],
+        ["Piper configurado", simNao(dados.piper_configurado)],
+        ["IA generativa offline configurada", simNao(dados.ollama_configurado)]
+      ];
+      const elementos = linhas.map(([rotulo, valor]) => {
+        const linha = document.createElement("div");
+        const termo = document.createElement("dt");
+        const descricao = document.createElement("dd");
+        termo.textContent = rotulo;
+        descricao.textContent = valor;
+        linha.append(termo, descricao);
+        return linha;
+      });
+      $("resultadoDiagnostico").replaceChildren(...elementos);
+      verificarIntegridade.hidden = dados.modo !== "desenvolvedor";
+      $("painelLogs").hidden = !dados.logs_ativos;
+      $("eventosDiagnostico").textContent = Object.values(dados.registros || {}).flat().join("\n");
+      $("avisoDiagnostico").textContent = completo ? "Verificação completa finalizada." : "Diagnóstico atualizado.";
+    } catch {
+      $("resultadoDiagnostico").replaceChildren();
+      $("painelLogs").hidden = verificarIntegridade.hidden = true;
+      $("avisoDiagnostico").textContent = "Diagnóstico indisponível. Confira se a API atual está em execução.";
+    } finally {
+      consultarDiagnostico.disabled = verificarIntegridade.disabled = false;
+    }
+  }
+  consultarDiagnostico.addEventListener("click", () => carregarDiagnostico());
+  verificarIntegridade.addEventListener("click", () => carregarDiagnostico(true));
 
   const sidebar = $("sidebar");
   const menuToggle = $("menuToggle");

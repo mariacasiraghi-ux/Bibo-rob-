@@ -14,3 +14,5 @@ venv/
 
 # Banco local do BIBOU e arquivos auxiliares do SQLite
 /cerebro/bibou.sqlite3*
+/cerebro/.privado/
+/cerebro/backups/

@@ -1,4 +1,6 @@
 
+import logging
+
 from config_esp32 import obter_configuracao
 from protocolo_esp32 import ProtocoloESP32
 
@@ -34,8 +36,9 @@ class ComunicacaoESP32:
         if self.modo == "virtual":
             if not self.conectado and (comando.get("sistema"), comando.get("acao")) != ("motores", "parar"):
                 return {"sucesso": False, "mensagem": "ESP32 virtual desconectado"}
-            print("[ESP32 VIRTUAL] Mensagem preparada:")
-            print(ProtocoloESP32.converter_json(mensagem))
+            logging.getLogger(__name__).debug(
+                "Comando virtual preparado: %s/%s", comando.get("sistema"), comando.get("acao")
+            )
 
             return {
                 "sucesso": True,
