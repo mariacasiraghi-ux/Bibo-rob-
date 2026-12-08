@@ -6,7 +6,7 @@ from emocoes import expressao_da_resposta, perceber_sinal, reagir
 from identidade import PERSONALIDADE_PADRAO, consulta_identidade, saudacao_simples
 from raciocinio import pedido_planejamento, pedido_reflexivo, planejar, raciocinar, refere_ao_robo
 from cerebro.emojis import limpar_expressao_gerada
-from cerebro.contexto_memoria import consulta_memoria_explicita, consulta_recente
+from cerebro.contexto_memoria import consulta_memoria_explicita, consulta_recente, referencia_ambiente, termos
 from cerebro.ia_offline import responder_local_generativo
 from cerebro.consultas_perfil import consulta_campo, responder_campo, responder_gosto
 
@@ -73,6 +73,8 @@ class ConversaBibo:
             resposta = personalidade.responder_identidade(
                 identidade, tom_personalidade, memoria_geral or [], origem_entrada
             )
+        elif ambiente := referencia_ambiente(mensagem, contexto):
+            resposta = {**personalidade.resposta_local(ambiente, "curioso"), "origem": "memoria_local"}
         elif campo := consulta_campo(mensagem):
             resposta = personalidade.resposta_local(responder_campo(campo, perfil, personalidade.memoria))
         elif gosto := responder_gosto(mensagem, perfil):
@@ -117,6 +119,15 @@ class ConversaBibo:
 
         if resposta is None and lembrancas and consulta_lembrancas:
             resposta = self._resposta_memoria(lembrancas)
+
+        if resposta is None and contexto_local and consulta_memoria_explicita(mensagem):
+            assunto_consultado = termos(mensagem)
+            citado = next((item["texto"] for item in reversed(assunto)
+                           if item["role"] == "user" and "?" not in item["texto"]
+                           and assunto_consultado & termos(item["texto"])), None)
+            if citado:
+                resposta = {**personalidade.resposta_local(f"Você mencionou nesta conversa: “{citado[:300]}”", "calmo"),
+                            "origem": "memoria_local"}
 
         if resposta is None and contexto_local and consulta_memoria_explicita(mensagem):
             resposta = {"texto": "Não encontrei uma informação salva sobre esse assunto.",

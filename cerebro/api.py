@@ -1013,7 +1013,8 @@ def conversar():
                                and not declaracao_privada(item["dados"]["texto"])]
             if perfil_real is not None:
                 chaves_perfil = {"favorito:cor": "cor", "favorito:animal": "animal", "pessoal:apelido": "apelido",
-                                 "favorito:comida": "comida", "projeto:nome": "projeto"}
+                                 "favorito:comida": "comida", "projeto:nome": "projeto",
+                                 "pet:nome": "pet", "pessoal:hobby": "hobby"}
                 for item in sorted(individuais, key=lambda registro: registro["atualizado_em"], reverse=True):
                     fato = item["dados"]
                     campo = chaves_perfil.get(fato.get("chave"))
@@ -1059,7 +1060,7 @@ def conversar():
                 perfil["memorias"] = memorias_locais
             if perfil_central is None:
                 lembrancas = lembrancas_relevantes(mensagem, [
-                    {"dados": {"texto": item}, "atualizado_em": 0} for item in memorias_locais
+                    {"dados": {"texto": item, "origem": "aprendizado_confirmado"}, "atualizado_em": 0} for item in memorias_locais
                 ]) or lembrancas
         preferencias_online = {}
         preferencia = (perfil or {}).get("preferencias")
@@ -1073,7 +1074,7 @@ def conversar():
         declaracao_perfil_local = (contexto_local and perfil_central is None and perfil is not None
                                   and "aprendizado" in dados and descoberta["fatos"])
         if declaracao_perfil_local:
-            texto = ("Entendi! Você pode confirmar essa informação como memória deste perfil."
+            texto = ("Entendi! Use “Salvar memória” para guardar essa informação neste perfil."
                      if aprender else "Entendi! O aprendizado está desativado neste perfil. "
                      "Você pode ativá-lo em Pessoas para receber sugestões de memória.")
             resposta = {"texto": texto, "origem": "memoria_local", "expressao": "feliz"}
@@ -1091,7 +1092,7 @@ def conversar():
                 lembrancas=lembrancas, consulta_lembrancas=consulta_memoria(mensagem),
             )
         if fatos and resposta.get("origem") in ("contingencia", "ia_offline"):
-            destino = "Pessoas" if perfil_real else "a confirmação do navegador"
+            destino = "Pessoas" if perfil_real else "Conversar"
             resposta.update(texto=f"Entendi! Você pode revisar a sugestão de memória em {destino}.",
                             origem="memoria_local", expressao="feliz")
         if fatos_locais:

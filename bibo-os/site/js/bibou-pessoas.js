@@ -116,7 +116,7 @@
       let alteradas = 0;
       for (const fato of fatos) {
         if (typeof fato?.chave !== "string" || typeof fato.texto !== "string" ||
-            !/^(?:(?:favorito|gosto|evento):[a-z :]{1,85}|projeto:nome|pessoal:(?:apelido|hobby))$/.test(fato.chave) ||
+            !/^(?:(?:favorito|gosto|evento|atividade|experiencia):[a-z :\-]{1,85}|projeto:nome|pet:nome|pessoal:(?:apelido|hobby))$/.test(fato.chave) ||
             !fato.texto || fato.texto.length > 160) continue;
         if (fato.chave === "favorito:cor") {
           if (typeof fato.valor === "string" && fato.valor.length <= 60 &&

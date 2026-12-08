@@ -154,6 +154,27 @@ async function executar() {
       persistiuNoNavegador: [...armazenamento.values()].some(valor => valor.includes("quatro janelas")) });
     return;
   }
+  if (process.argv[2] === "confirmar-memoria") {
+    const assert = require("node:assert/strict");
+    window.navigator.onLine = false;
+    pessoas.autorizarAprendizado(alfa.id, true);
+    const painel = document.getElementById("propostasMemoriaIndividual");
+    await enviar("Estou desenvolvendo um projeto chamado Saturno.");
+    assert.equal(pessoas.obter(alfa.id).memorias.length, 0);
+    painel.children.at(-1).children[1].emitir("click");
+    assert.equal(pessoas.obter(alfa.id).memorias[0].texto, "Projeto: Saturno.");
+    await enviar("Minha gata se chama Lua.");
+    painel.children.at(-1).children[2].emitir("click");
+    assert.equal(pessoas.obter(alfa.id).memorias.length, 1);
+    await enviar("Meu projeto agora se chama Netuno.");
+    const salvarAtrasado = painel.children.at(-1).children[1];
+    pessoas.confirmarIdentidade(beta.id);
+    salvarAtrasado.emitir("click");
+    assert.equal(pessoas.obter(alfa.id).memorias[0].texto, "Projeto: Saturno.");
+    assert.equal(pessoas.obter(beta.id).memorias.length, 0);
+    avisar({ concluido: true });
+    return;
+  }
   if (process.argv[2] === "ultima-pergunta") {
     await enviar("Estou montando um projeto fictício chamado Aurora.");
     await enviar("Qual é a sua bateria?");

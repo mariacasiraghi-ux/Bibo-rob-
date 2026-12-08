@@ -177,6 +177,12 @@ class ContextoMemoria(unittest.TestCase):
         self.gerar.assert_called_once()
         self.assertFalse(self.caminho.exists())
 
+    def test_chat_exige_clique_antes_de_salvar_e_invalida_proposta_ao_trocar_perfil(self):
+        pedidos, respostas = self.executar_fluxo_chat("confirmar-memoria")
+        self.assertEqual(len(pedidos), 3)
+        self.assertTrue(all(resposta["origem"] == "memoria_local" for resposta in respostas))
+        self.gerar.assert_not_called()
+
     def test_fluxo_real_lembra_pergunta_de_bateria_e_distingue_ultima_mensagem(self):
         with patch.object(ia_gemini, "obter_chave_gemini", side_effect=["", "ficticia"]) as chave:
             pedidos, respostas = self.executar_fluxo_chat("ultima-pergunta")

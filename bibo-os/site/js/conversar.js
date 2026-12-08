@@ -31,6 +31,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const compartilharPreferencias = $("compartilharPreferenciasGemini");
   const revisarGeral = $("revisarMemoriaGeral");
   let propostasGerais = [];
+  const painelMemorias = $("propostasMemoriaIndividual");
+  const resultadoMemoria = $("resultadoMemoriaIndividual");
   const historicoVisitante = [];
   const contextoPorPessoa = new Map();
   let sessaoVisitante = 0;
@@ -47,6 +49,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function invalidarTurno() {
     geracaoConversa += 1;
+    painelMemorias?.replaceChildren();
+    if (painelMemorias) painelMemorias.hidden = true;
+    if (resultadoMemoria) resultadoMemoria.textContent = "";
     estadoVozRosto = "espera";
     publicacaoRosto?.abort();
     publicacaoRosto = null;
@@ -475,20 +480,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     if (contaEnvio && dados.aviso_historico) avisoConta.textContent = dados.aviso_historico;
     if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
     if (perfil && Array.isArray(dados.aprendizado)) {
-      try {
-        const atuais = pessoas.obter(perfil.id);
-        const novas = dados.aprendizado.filter(fato =>
-          fato.relevante !== false &&
-          (fato.chave === "favorito:cor" ? atuais?.cor !== fato.valor
-            : !atuais?.memorias.some(item => item.chave === fato.chave && item.texto === fato.texto)));
-        const aceitas = atuais?.aprendizado ? novas.filter(fato =>
-          window.confirm(`Salvar esta informação nas memórias de ${atuais.nome}?
-
-${fato.texto}`)) : [];
-        if (aceitas.length) pessoas.aplicarAprendizado(perfil.id, aceitas);
-      } catch {
-        $("avisoMicrofone").textContent = "Não foi possível gravar as novas lembranças neste navegador.";
-      }
+      mostrarPropostasIndividuais(perfil.id, dados.aprendizado, geracao);
     }
     if (pessoa === pessoaAtiva && Array.isArray(dados.propostas_memoria)) {
       propostasGerais = dados.propostas_memoria;
@@ -575,6 +567,50 @@ ${fato.texto}`)) : [];
     evento.preventDefault();
     enviarTexto(entrada.value);
   });
+
+  function mostrarPropostasIndividuais(id, fatos, geracao) {
+    const perfil = pessoas.obter(id);
+    if (!painelMemorias || !perfil?.aprendizado) return;
+    for (const fato of fatos) {
+      if (fato.relevante === false || (fato.chave === "favorito:cor"
+        ? perfil.cor === fato.valor
+        : perfil.memorias.some(item => item.chave === fato.chave && item.texto === fato.texto))) continue;
+      const existentes = Array.from(painelMemorias.children);
+      const anterior = existentes.find(item => item.dataset.chave === fato.chave);
+      if (anterior?.dataset.texto === fato.texto) continue;
+      anterior?.remove();
+      const linha = document.createElement("article");
+      linha.dataset.chave = fato.chave;
+      linha.dataset.texto = fato.texto;
+      const texto = document.createElement("p");
+      texto.textContent = `Sugestão para ${perfil.nome}: ${fato.texto}`;
+      linha.append(texto);
+      for (const salvar of [true, false]) {
+        const botao = document.createElement("button");
+        botao.type = "button";
+        botao.className = "conversation-reset";
+        botao.textContent = salvar ? "Salvar memória" : "Dispensar";
+        botao.addEventListener("click", () => {
+          if (geracao !== geracaoConversa || id !== pessoaAtiva) return;
+          if (!salvar) resultadoMemoria.textContent = "Sugestão dispensada.";
+          else {
+            try {
+              resultadoMemoria.textContent = pessoas.aplicarAprendizado(id, [fato])
+                ? "Memória confirmada e salva." : "Nenhuma alteração salva. Confira a permissão de aprendizado.";
+            } catch {
+              resultadoMemoria.textContent = "Não foi possível salvar a memória neste navegador.";
+              return;
+            }
+          }
+          linha.remove();
+          painelMemorias.hidden = !painelMemorias.children.length;
+        });
+        linha.append(botao);
+      }
+      painelMemorias.append(linha);
+    }
+    painelMemorias.hidden = !painelMemorias.children.length;
+  }
 
   revisarGeral.addEventListener("click", () => {
     const proposta = propostasGerais.shift();

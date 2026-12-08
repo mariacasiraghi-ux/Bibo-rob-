@@ -90,11 +90,15 @@
 
   function contextoIndividual(perfil, mensagem) {
     const comuns = new Set(["sobre", "quero", "voce", "vamos", "conversar", "gosto", "minha", "favorita", "lembranca"]);
-    const termos = new Set(normalizar(mensagem).split(/\W+/)
-      .filter(termo => termo.length >= 4 && !comuns.has(termo)));
+    const equivalentes = { desenvolvendo: "projeto", desenvolvo: "projeto", projetos: "projeto",
+      pet: "estimacao", pets: "estimacao", passatempo: "hobby", dancar: "danca",
+      pratico: "pratica", praticar: "pratica", visitei: "visita", conheci: "visita" };
+    const palavras = texto => normalizar(texto).split(/\W+/)
+      .map(termo => equivalentes[termo] || termo);
+    const termos = new Set(palavras(mensagem).filter(termo => termo.length >= 4 && !comuns.has(termo)));
     const itens = perfil?.memorias || [];
     return itens.map((item, indice) => ({
-      item, indice, relevancia: [...new Set(normalizar(item.texto).split(/\W+/))]
+      item, indice, relevancia: [...new Set(palavras(item.texto + " " + (item.chave || "")))]
         .filter(termo => termos.has(termo)).length
     })).sort((a, b) => b.relevancia - a.relevancia || b.indice - a.indice)
       .slice(0, 12).map(({ item }) => item.texto);

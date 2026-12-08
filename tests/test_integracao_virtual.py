@@ -100,6 +100,48 @@ class IntegracaoVirtual(unittest.TestCase):
             gemini.assert_not_called()
             ollama.assert_not_called()
 
+    def test_projeto_e_ambiente_retomam_fontes_locais_distintas(self):
+        dados = {"contexto_local": True, "perfil": {"nome": "Sofia", "memorias": ["Projeto: Saturno."]},
+                 "historico": [{"role": "user", "texto": "A sala está gelada."},
+                               {"role": "user", "texto": "Obrigada!"}]}
+        with patch.object(api.bibo, "_responder_online") as online:
+            projeto = self.client.post("/api/conversar", json={**dados, "mensagem": "Qual projeto estou desenvolvendo?"})
+            self.assertIn("Saturno", projeto.json["texto"])
+            sala = self.client.post("/api/conversar", json={**dados, "mensagem": "Está bem e adivinha como a sala está?"})
+            self.assertEqual(sala.json["origem"], "memoria_local")
+            self.assertIn("A sala está gelada.", sala.json["texto"])
+            self.assertIn("como está agora", sala.json["texto"])
+            visitante = self.client.post("/api/conversar", json={
+                "mensagem": "Está bem e adivinha como a sala está?", "historico": [], "perfil": {}
+            })
+            self.assertNotIn("gelada", visitante.json["texto"])
+            online.assert_not_called()
+
+    def test_novos_tipos_de_memoria_e_recuperacao_por_assunto(self):
+        from cerebro.aprendizado import analisar
+
+        frases = ["Minha gata se chama Lua.", "Pratico patinação artística.", "Visitei um museu de ciência.",
+                  "Gosto de construir maquetes."]
+        fatos = [analisar(frase)["fatos"][0] for frase in frases]
+        self.assertEqual([fato["chave"].split(":")[0] for fato in fatos],
+                         ["pet", "atividade", "experiencia", "gosto"])
+        correcao, = analisar("Parei de praticar patinação artística.")["fatos"]
+        self.assertEqual(correcao["chave"], fatos[1]["chave"])
+        self.assertEqual(correcao["valor"], "nao")
+        self.assertEqual(analisar("Imagine que visitei um museu.")["fatos"], [])
+        self.assertEqual(analisar("Minha gata se chama Lua?")["fatos"], [])
+        dados = {"contexto_local": True, "perfil": {"nome": "Sofia", "memorias": [f["texto"] for f in fatos]},
+                 "historico": []}
+        with patch.object(api.bibo, "_responder_online") as online:
+            for pergunta, valor in (("Como se chama meu pet?", "Lua"),
+                                    ("Que atividade eu pratico?", "patinacao"),
+                                    ("Qual museu eu visitei?", "museu de ciência"),
+                                    ("Você lembra do que eu gosto sobre maquetes?", "maquetes")):
+                with self.subTest(pergunta=pergunta):
+                    r = self.client.post("/api/conversar", json={**dados, "mensagem": pergunta})
+                    self.assertIn(valor, r.json["texto"])
+            online.assert_not_called()
+
     def test_gestos_poses_e_parada_ordenada(self):
         sessao = self.sessao()
         for i, gesto in enumerate(("acenar", "dancar", "bracos", "cabeca", "cumprimentar"), 1):

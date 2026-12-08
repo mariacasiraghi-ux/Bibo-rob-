@@ -78,8 +78,50 @@ def normalizar_mensagem(texto):
     return re.sub(r"^(?:bibou|bibo)[, !:]+", "", normalizar(texto).strip())
 
 
+TERMOS_EQUIVALENTES = {
+    "projetos": "projeto", "desenvolvendo": "projeto", "desenvolvo": "projeto",
+    "pet": "estimacao", "pets": "estimacao", "passatempo": "hobby",
+    "dancar": "danca", "interesses": "interesse", "interessa": "interesse",
+    "praticar": "pratico", "pratico": "pratico", "pratica": "pratico", "atividade": "pratico", "atividades": "pratico",
+    "visita": "visitei", "visitou": "visitei", "conheci": "visitei",
+}
+PERGUNTA_PESSOAL = re.compile(
+    r"\b(?:meu|minha|meus|minhas|eu|sobre mim|(?:ja )?(?:visitei|pratico|aprendi|fiz|conheci))\b"
+)
+AMBIENTE = re.compile(r"\b(?:sala|quarto|cozinha|corredor|ambiente|laboratorio|lugar)\b")
+CONDICAO_AMBIENTE = re.compile(
+    r"\b(?:temperatura|gelad[oa]|fri[oa]|quente|abafad[oa]|como (?:esta|estava|ficou))\b"
+)
+
+
 def termos(texto):
-    return {palavra for palavra in re.findall(r"\b[a-z0-9]{3,}\b", normalizar(texto)) if palavra not in COMUNS}
+    return {TERMOS_EQUIVALENTES.get(palavra, palavra)
+            for palavra in re.findall(r"\b[a-z0-9]{3,}\b", normalizar(texto))
+            if palavra not in COMUNS or palavra == "projeto"}
+
+
+def referencia_ambiente(mensagem, historico):
+    texto = normalizar_mensagem(mensagem)
+    lugar = AMBIENTE.search(texto)
+    if lugar and re.fullmatch(
+        rf"(?:[oa] )?{lugar[0]} (?:esta|ta|estava|ficou) (?:muito )?(?:gelad[oa]|fri[oa]|quente|abafad[oa])[.! ]*",
+        texto,
+    ):
+        return "Entendi como você descreveu o ambiente. Posso retomar isso nesta conversa."
+    estado = lugar and re.search(rf"\b(?:como|adivinha como) (?:[ao] )?{lugar[0]} (?:esta|estava|ficou)\b", texto)
+    if not (lugar and (estado or CONDICAO_AMBIENTE.search(texto))
+            and ("?" in mensagem or estado or re.search(r"\b(?:adivinha|como esta|qual a temperatura)\b", texto))):
+        return None
+    for item in reversed(historico_desde_mudanca(historico)):
+        anterior = normalizar_mensagem(item["texto"])
+        if (item["role"] == "user" and "?" not in item["texto"]
+            and lugar[0] in termos(anterior)
+            and re.search(r"\b(?:gelad[oa]|fri[oa]|quente|abafad[oa])\b", anterior)
+            and not re.search(r"\b(?:se|imagine|suponha)\b", anterior)):
+            return (f"Antes você contou: “{item['texto'][:240]}” "
+                    "Para saber como está agora, preciso que você me conte.")
+    return "Posso tentar adivinhar! A condição atual desse ambiente eu só sei se você me contar."
+
 
 
 def historico_desde_mudanca(historico):
@@ -111,8 +153,8 @@ def historico_do_assunto(mensagem, historico):
             selecionados.append(item)
             resposta = None
         else:
-            break
-    return list(reversed(selecionados))
+            resposta = None
+    return list(reversed(selecionados))[-6:]
 
 
 def lembrancas_relevantes(mensagem, registros, hoje=None):
@@ -146,7 +188,9 @@ def lembrancas_relevantes(mensagem, registros, hoje=None):
 
 
 def consulta_memoria(mensagem):
-    return bool(CONSULTA.match(normalizar(mensagem).strip()) or CONSULTA_APRENDIZADO.fullmatch(normalizar_mensagem(mensagem)))
+    texto = normalizar_mensagem(mensagem)
+    return bool(CONSULTA.match(texto) or CONSULTA_APRENDIZADO.fullmatch(texto)
+                or (PERGUNTA_PESSOAL.search(texto) and ("?" in mensagem or INICIO_INTERROGATIVO.match(texto))))
 
 
 def consulta_memoria_explicita(mensagem):

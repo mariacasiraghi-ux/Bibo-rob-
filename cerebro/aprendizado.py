@@ -43,8 +43,14 @@ TEMAS_RE = "|".join(sorted(TEMAS, key=len, reverse=True))
 PREFERENCIA = re.compile(
     r"(?:eu )?(?P<verbo>nao gosto mais de|deixei de gostar de|nao gosto de|gosto muito de|gosto de|"
     r"adoro|amo|prefiro|me interesso por|tenho interesse em|quero aprender sobre|"
-    r"desgosto de) (?P<valor>" + TEMAS_RE + r")(?:(?:\s+e\s+|,\s*)(?:" + TEMAS_RE + r"))*"
+    r"desgosto de) (?P<valor>[a-z][a-z -]{0,59})(?:,\s*(?:" + TEMAS_RE + r"))*"
 )
+PET = re.compile(
+    r"(?:meu (?:pet|animal de estimacao|cachorro|gato|coelho)|minha (?:gata|cachorra|cadela|coelha)) "
+    r"(?:agora )?(?:se chama|chama-se|tem o nome de) (?P<valor>[a-z][a-z -]{0,59})"
+)
+ATIVIDADE = re.compile(r"(?:eu )?(?P<verbo>pratico|nao pratico mais|parei de praticar) (?P<valor>[a-z][a-z -]{0,59})")
+EXPERIENCIA = re.compile(r"(?:eu )?(?:ja )?(?P<acao>visitei|conheci|participei d[eo]) (?P<valor>[a-z][a-z -]{0,59})")
 FAVORITO = re.compile(r"(?:minha|meu) (?P<campo>cor|animal|comida|esporte|genero musical) favorit[ao] (?:agora )?e (?P<valor>[a-z ]+)")
 PROJETO = re.compile(
     r"(?:(?:eu )?(?:estou (?:desenvolvendo|criando|fazendo)|trabalho em) (?:um |meu )?projeto chamado|"
@@ -75,6 +81,9 @@ def analisar(texto):
         projeto = PROJETO.fullmatch(trecho)
         pessoal = PESSOAL.fullmatch(trecho)
         gosto = PREFERENCIA.fullmatch(trecho)
+        pet = PET.fullmatch(trecho)
+        atividade = ATIVIDADE.fullmatch(trecho)
+        experiencia = EXPERIENCIA.fullmatch(trecho)
         evento = EVENTO.fullmatch(trecho)
         geral = GERAL.fullmatch(trecho)
         if favorito:
@@ -94,11 +103,32 @@ def analisar(texto):
             campo = "projeto" if projeto else CAMPOS_PESSOAIS.get(pessoal["campo"], "nome")
             chave = "projeto:nome" if projeto else f"pessoal:{campo}"
             fatos[chave] = {"chave": chave, "valor": valor, "texto": f"{campo.capitalize()}: {valor}."}
+        elif pet:
+            valor = pet["valor"].strip()
+            nome = next((parte.strip()[-len(valor):] for parte in re.split(r"[.!;\n]+", texto)
+                         if normalizar(parte.strip()).endswith(valor)), valor)
+            fatos["pet:nome"] = {"chave": "pet:nome", "valor": nome, "texto": f"Animal de estimação: {nome}."}
+        elif atividade:
+            valor = atividade["valor"].strip()
+            chave = "atividade:" + valor
+            pratica = atividade["verbo"] == "pratico"
+            fatos[chave] = {"chave": chave, "valor": "sim" if pratica else "nao",
+                            "texto": f"{'Pratica' if pratica else 'Não pratica mais'} {valor}."}
+        elif experiencia:
+            acao, valor = experiencia.group("acao", "valor")
+            acao = "visitei" if acao == "conheci" else acao
+            chave = f"experiencia:{acao}:{valor.strip()}"
+            original = next((parte.strip() for parte in re.split(r"[.!;\n]+", texto)
+                             if normalizar(parte.strip()).endswith(valor)), trecho)
+            fatos[chave] = {"chave": chave, "valor": "sim", "texto": f"{original.rstrip('.')}."}
         elif gosto:
-            verbo, valor = gosto.group("verbo", "valor")
+            verbo = gosto["verbo"]
             negativo = verbo.startswith(("nao", "deixei", "desgosto"))
-            temas = [valor, *re.findall(r"(?:\s+e\s+|,\s*)(" + TEMAS_RE + r")", trecho[gosto.end("valor"):])]
+            candidatos = re.split(r" e |,\s*", trecho[gosto.start("valor"):])
+            temas = candidatos if all(tema in TEMAS for tema in candidatos) else [gosto["valor"].strip()]
             for tema in temas:
+                if re.search(r"\b(?:porque|que|quando|mas|entao|hoje|ontem)\b", tema):
+                    continue
                 tema = "danca" if tema == "dancar" else tema
                 chave = "gosto:" + tema
                 fatos[chave] = {"chave": chave, "valor": "nao" if negativo else "sim",
