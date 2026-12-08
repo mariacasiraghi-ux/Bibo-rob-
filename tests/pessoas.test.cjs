@@ -156,3 +156,18 @@ test("reutiliza criadoras confirmadas antigas e preserva registros anteriores ao
   assert.deepEqual(memoria.geral().slice(0, -1), registros);
   assert.equal(memoria.contextoGeral().at(-1), "Criadoras: nomes ficticios C e D.");
 });
+
+test("memória de projeto do perfil local aceita correção e sobrevive a uma recarga", () => {
+  const { pessoas, memoria, window, criar } = montar();
+  const sofia = criar("Sofia");
+  const milo = criar("Milo");
+  const fato = { chave: "projeto:nome", texto: "Projeto: Saturno.", valor: "Saturno" };
+  assert.equal(pessoas.aplicarAprendizado(sofia.id, [fato]), 0);
+  pessoas.autorizarAprendizado(sofia.id, true);
+  assert.equal(pessoas.aplicarAprendizado(sofia.id, [fato]), 1);
+  assert.equal(pessoas.aplicarAprendizado(sofia.id, [{ ...fato, texto: "Projeto: Netuno.", valor: "Netuno" }]), 1);
+  runInNewContext(script, { window, Event });
+  const recarregado = window.BibouPessoas;
+  assert.equal(memoria.contextoIndividual(recarregado.obter(sofia.id), "Qual o projeto?").join(), "Projeto: Netuno.");
+  assert.equal(recarregado.obter(milo.id).memorias.length, 0);
+});

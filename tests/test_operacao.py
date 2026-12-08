@@ -50,23 +50,24 @@ class Operacao(unittest.TestCase):
         self.assertEqual(integridade(arquivo)["estado"], "inconsistente")
         self.assertEqual(arquivo.read_bytes(), original)
 
-    def test_modo_offline_recebe_apenas_pergunta_e_falha_com_graca(self):
+    def test_modo_offline_continua_assunto_e_falha_com_graca(self):
         pergunta = "Como se formam os cânions?"
         with patch.dict(os.environ, {"BIBOU_OLLAMA_MODELO": "exemplo-local"}), patch.object(
             ia_offline, "HTTPConnection"
         ) as transporte:
             resposta = transporte.return_value.getresponse.return_value
             resposta.status = 200
-            resposta.read.return_value = b'{"done":true,"response":"Rios escavam a rocha."}'
+            resposta.read.return_value = b'{"done":true,"message":{"content":"Rios escavam a rocha."}}'
             cliente = api.app.test_client()
             dados = {"mensagem": pergunta, "navegador_offline": True,
-                     "historico": [{"role": "user", "texto": "Registro fictício privado"}]}
+                     "historico": [{"role": "user", "texto": "As rochas sedimentares têm camadas."}]}
             resultado = cliente.post("/api/conversar", json=dados).json
             self.assertEqual(resultado["origem"], "ia_offline")
             transporte.assert_called_once_with("127.0.0.1", 11434, timeout=4)
             pacote = json.loads(transporte.return_value.request.call_args.args[2])
-            self.assertEqual(pacote["prompt"], pergunta)
-            self.assertNotIn("privado", str(pacote))
+            self.assertEqual(transporte.return_value.request.call_args.args[1], "/api/chat")
+            self.assertEqual(pacote["messages"][-1]["content"], pergunta)
+            self.assertIn("As rochas sedimentares têm camadas.", str(pacote))
             resposta.read.side_effect = TimeoutError
             self.assertEqual(cliente.post("/api/conversar", json=dados).json["origem"], "contingencia")
 

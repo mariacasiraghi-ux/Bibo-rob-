@@ -28,6 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const seletorPessoa = $("pessoaAtiva");
   const usarConta = $("usarContaBibou");
   const avisoConta = $("avisoContaChat");
+  const compartilharPreferencias = $("compartilharPreferenciasGemini");
   const revisarGeral = $("revisarMemoriaGeral");
   let propostasGerais = [];
   const historicoVisitante = [];
@@ -440,6 +441,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
         body: JSON.stringify({
           mensagem,
           contexto_local: true,
+          compartilhar_preferencias_gemini: compartilharPreferencias?.checked === true,
           rosto_no_cliente: true,
           origem_entrada: origemEntrada,
           navegador_offline: window.navigator?.onLine === false,
@@ -448,9 +450,9 @@ async function enviarTexto(texto, origemEntrada = "texto") {
             : {
               personalidade: preferencias().usuario.personalidade || "carinhoso",
               estilo: ["fofo", "animado", "objetivo", "calmo"].includes(estilo) ? estilo : "fofo",
-              aprendizado: perfil?.aprendizado === true,
+              ...(perfil && { aprendizado: perfil.aprendizado === true }),
               perfil: perfil ? { nome: perfil.nome, apelido: perfil.apelido, cor: perfil.cor,
-                preferencias: perfil.preferencias }
+                preferencias: perfil.preferencias, memorias: memoria.contextoIndividual(perfil, texto) }
                 : pessoa === pessoas.visitante ? { nome: nomeVisitante } : {}
             }),
           memoria_geral: memoria.contextoGeral(),
@@ -474,7 +476,16 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     if (pessoa === pessoas.visitante && visita !== sessaoVisitante) return;
     if (perfil && Array.isArray(dados.aprendizado)) {
       try {
-        pessoas.aplicarAprendizado(perfil.id, dados.aprendizado);
+        const atuais = pessoas.obter(perfil.id);
+        const novas = dados.aprendizado.filter(fato =>
+          fato.relevante !== false &&
+          (fato.chave === "favorito:cor" ? atuais?.cor !== fato.valor
+            : !atuais?.memorias.some(item => item.chave === fato.chave && item.texto === fato.texto)));
+        const aceitas = atuais?.aprendizado ? novas.filter(fato =>
+          window.confirm(`Salvar esta informação nas memórias de ${atuais.nome}?
+
+${fato.texto}`)) : [];
+        if (aceitas.length) pessoas.aplicarAprendizado(perfil.id, aceitas);
       } catch {
         $("avisoMicrofone").textContent = "Não foi possível gravar as novas lembranças neste navegador.";
       }
@@ -727,6 +738,7 @@ async function enviarTexto(texto, origemEntrada = "texto") {
     cancelarEscuta();
     window.BibouVoz?.pararFala?.();
     pessoaAtiva = nova;
+    if (compartilharPreferencias) compartilharPreferencias.checked = false;
     selecionarAjustesVoz();
     $("avisoMicrofone").textContent = "";
     propostasGerais = [];

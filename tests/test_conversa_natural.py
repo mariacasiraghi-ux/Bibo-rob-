@@ -27,29 +27,29 @@ class NaturalidadeVirtual(unittest.TestCase):
         return resposta.json
 
     def test_saudacao_varia_no_perfil_ativo_e_cortesia_termina_sem_pergunta(self):
-        perfil = {"nome": "Gabi"}
+        perfil = {"nome": "Lina"}
         primeiro = self.falar("Oi", perfil=perfil, personalidade="divertido")
         historico = [{"role": "model", "texto": primeiro["texto"]}]
         segundo = self.falar("Oi", perfil=perfil, personalidade="divertido", historico=historico)
         self.assertNotEqual(primeiro["texto"], segundo["texto"])
         self.assertIn("[[bibou:feliz]]", segundo["texto"])
-        duda = self.falar("Oi", perfil={"nome": "Duda"}, personalidade="tranquilo")
-        self.assertIn("Duda", duda["texto"])
-        self.assertNotIn("Gabi", duda["texto"])
+        duda = self.falar("Oi", perfil={"nome": "Caio"}, personalidade="tranquilo")
+        self.assertIn("Caio", duda["texto"])
+        self.assertNotIn("Lina", duda["texto"])
         agradecimento = self.falar("Obrigada", perfil=perfil, personalidade="tranquilo")
         self.assertEqual(agradecimento["texto"], "De nada.")
         self.sdk.assert_not_called()
 
     def test_continuidade_offline_so_retoma_ultimo_convite_do_contexto_ativo(self):
-        noticia = self.falar("Passei na prova!", perfil={"nome": "Gabi"})
+        noticia = self.falar("Passei na prova!", perfil={"nome": "Lina"})
         historico = [{"role": "user", "texto": "Passei na prova!"},
                      {"role": "model", "texto": noticia["texto"]}]
-        gaba = self.falar("Sim", perfil={"nome": "Gabi"}, historico=historico)
+        gaba = self.falar("Sim", perfil={"nome": "Lina"}, historico=historico)
         self.assertEqual(gaba["origem"], "personalidade_local")
         self.assertIn("Pode contar", gaba["texto"])
-        duda = self.falar("Sim", perfil={"nome": "Duda"})
+        duda = self.falar("Sim", perfil={"nome": "Caio"})
         self.assertEqual(duda["origem"], "contingencia")
-        antigo = self.falar("Sim", perfil={"nome": "Gabi"}, historico=[
+        antigo = self.falar("Sim", perfil={"nome": "Lina"}, historico=[
             *historico, {"role": "user", "texto": "Agora quero falar de outra coisa."}
         ])
         self.assertNotIn("Pode contar", antigo["texto"])
@@ -62,13 +62,13 @@ class NaturalidadeVirtual(unittest.TestCase):
         with patch.object(socket, "getaddrinfo", side_effect=OSError("sem rede")) as dns, patch.object(
             socket.socket, "connect", side_effect=OSError("sem rede")
         ) as conectar:
-            primeira = self.falar(inicio, perfil={"nome": "Gabi"}, personalidade="divertido", historico=[
+            primeira = self.falar(inicio, perfil={"nome": "Lina"}, personalidade="divertido", historico=[
                 {"role": "model", "texto": "Eba, not\u00edcia boa merece um confete virtual! Qual foi a melhor parte?"}
             ])
             self.assertEqual(primeira["texto"], "Que not\u00edcia boa! Parab\u00e9ns. Qual foi a melhor parte?")
             self.assertEqual(primeira["origem"], "personalidade_local")
             historico = [{"role": "user", "texto": inicio}, {"role": "model", "texto": primeira["texto"]}]
-            resposta = self.falar(seguimento, perfil={"nome": "Gabi"}, historico=historico)
+            resposta = self.falar(seguimento, perfil={"nome": "Lina"}, historico=historico)
             self.assertEqual(resposta["origem"], "personalidade_local")
             self.assertIn("nota melhor do que esperava", resposta["texto"])
             dns.assert_not_called()
@@ -86,13 +86,13 @@ class NaturalidadeVirtual(unittest.TestCase):
             socket.socket, "connect", side_effect=OSError("sem rede")
         ) as conectar:
             dados = self.falar("Foi descobrir que tirei uma nota melhor do que esperava.",
-                               perfil={"nome": "Duda"})
+                               perfil={"nome": "Caio"})
             self.assertEqual(dados["origem"], "contingencia")
             self.assertEqual(dados["motivo_ia"], "falha_conexao")
             self.assertGreater(dns.call_count + conectar.call_count, 0)
             self.assertEqual(self.cliente.get("/api/status").json["gemini"]["estado"], "falha_conexao")
             self.assertFalse(self.gateway._consulta.locked())
-            self.assertEqual(self.falar("Obrigada", perfil={"nome": "Duda"})["origem"], "personalidade_local")
+            self.assertEqual(self.falar("Obrigada", perfil={"nome": "Caio"})["origem"], "personalidade_local")
             self.assertEqual(self.falar("Qual e o nivel da sua bateria agora?")["origem"], "estado_local")
 
     def test_indicador_so_registra_disponivel_apos_resposta_valida(self):
@@ -118,11 +118,12 @@ class NaturalidadeVirtual(unittest.TestCase):
             "**Fato verificado:** D\u00e1 para come\u00e7ar com um desenho. [[bibou:curioso]][[bibou:curioso]]"
             "\nOpini\u00e3o: Depois teste a ideia. [[bibou:feliz]][[bibou:rindo]]"
         )
-        dados = self.falar("Como posso preparar meu cartaz?", personalidade="curioso", estilo="objetivo")
+        dados = self.falar("Como posso preparar meu cartaz?", personalidade="curioso", estilo="objetivo", rosto_no_cliente=True)
         self.assertEqual(dados["origem"], "gemini")
         self.assertNotIn("Fato verificado", dados["texto"])
         self.assertNotIn("Opini\u00e3o:", dados["texto"])
-        self.assertEqual(dados["texto"].count("[[bibou:"), 2)
+        self.assertNotIn("[[", dados["texto"])
+        self.assertEqual(dados["expressao_conversa"], "curioso")
         instrucao = self.gerar.call_args.kwargs["config"].system_instruction
         self.assertIn("uma confirma\u00e7\u00e3o pode caber numa frase", instrucao)
         self.assertIn("somente se ela ajudar", instrucao)
@@ -184,7 +185,7 @@ class NaturalidadeVirtual(unittest.TestCase):
         self.sdk.assert_not_called()
 
     def test_retomada_sem_pergunta_e_isolamento_de_perfis(self):
-        perfis = ({"nome": "Gabi"}, {"nome": "Duda"}, {})
+        perfis = ({"nome": "Lina"}, {"nome": "Caio"}, {})
         casos = (
             ("Passei na prova!", "Foi descobrir que tirei uma nota melhor do que esperava.", "nota melhor"),
             ("Estou preocupado com a apresentação.", "Além disso, preciso terminar o cartaz.", "preocupação"),
@@ -221,7 +222,7 @@ class NaturalidadeVirtual(unittest.TestCase):
         legado = [{"role": "user", "texto": "Passei na prova!"},
                   {"role": "model", "texto": "Quer me contar como foi?"}]
         with patch.object(conversa, "historico", legado.copy()):
-            resposta = conversa.responder("Sim", perfil={"nome": "Duda"}, navegador_offline=True)
+            resposta = conversa.responder("Sim", perfil={"nome": "Caio"}, navegador_offline=True)
             self.assertEqual(resposta["origem"], "contingencia")
             self.assertEqual(conversa.historico, legado)
 
@@ -233,7 +234,7 @@ class NaturalidadeVirtual(unittest.TestCase):
         ) as relogio:
             relogio.monotonic.return_value = 100
             self.gerar.side_effect = OSError("sem rede")
-            falha = self.falar(pergunta, perfil={"nome": "Gabi"})
+            falha = self.falar(pergunta, perfil={"nome": "Lina"})
             self.assertEqual(falha["motivo_ia"], "falha_conexao")
             self.assertIn("atmosfera", self.falar("Por que o céu é azul?")["texto"])
             self.assertEqual(self.falar(pergunta, navegador_offline=True)["origem"], "contingencia")
@@ -242,7 +243,7 @@ class NaturalidadeVirtual(unittest.TestCase):
             self.assertEqual(self.cliente.get("/api/status").json["gemini"]["estado"], "pronto_para_tentar")
             self.gerar.side_effect = None
             self.gerar.return_value.text = "Rios podem escavar a rocha ao longo de muito tempo."
-            dados = self.falar(pergunta, perfil={"nome": "Duda"}, navegador_offline=False, historico=[
+            dados = self.falar(pergunta, perfil={"nome": "Caio"}, navegador_offline=False, historico=[
                 {"role": "user", "texto": "Quero saber sobre geologia."},
                 {"role": "model", "texto": falha["texto"], "origem": "contingencia"}
             ])
@@ -251,8 +252,8 @@ class NaturalidadeVirtual(unittest.TestCase):
             conteudo = self.gerar.call_args.kwargs["contents"]
             self.assertEqual(len(conteudo), 2)
             self.assertEqual(conteudo[0].parts[0].text, "Quero saber sobre geologia.")
-            self.assertIn("Duda", conteudo[-1].parts[1].text)
-            self.assertNotIn("Gabi", str(conteudo))
+            self.assertIn("Caio", conteudo[-1].parts[1].text)
+            self.assertNotIn("Lina", str(conteudo))
 
 
 class ConversaSocialOffline(unittest.TestCase):

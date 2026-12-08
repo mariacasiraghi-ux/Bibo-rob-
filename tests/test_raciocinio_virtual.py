@@ -141,14 +141,14 @@ class RaciocinioVirtual(unittest.TestCase):
         self.sdk.assert_not_called()
 
     def test_contextos_de_perfis_e_sem_perfil_nao_compartilham_premissas(self):
-        gabi = self.perguntar("E se eu ganhar mais 3?", ["Tenho 7 fichas"], {"nome": "Gabi"})
-        duda = self.perguntar("E se eu ganhar mais 3?", ["Tenho 12 fichas"], {"nome": "Duda"})
+        gabi = self.perguntar("E se eu ganhar mais 3?", ["Tenho 7 fichas"], {"nome": "Lina"})
+        duda = self.perguntar("E se eu ganhar mais 3?", ["Tenho 12 fichas"], {"nome": "Caio"})
         sem_perfil = self.perguntar("E se eu ganhar mais 3?")
         self.assertIn("10 (7 + 3)", gabi["texto"])
         self.assertIn("15 (12 + 3)", duda["texto"])
         self.assertIn("quantidade inicial", sem_perfil["texto"])
         self.assertIn("quantidade inicial", self.perguntar(
-            "E se eu ganhar 3 moedas?", ["Tenho 7 fichas"], {"nome": "Gabi"}
+            "E se eu ganhar 3 moedas?", ["Tenho 7 fichas"], {"nome": "Lina"}
         )["texto"])
         self.sdk.assert_not_called()
 
@@ -174,7 +174,7 @@ class RaciocinioVirtual(unittest.TestCase):
             ("O que aconteceria se voc\u00ea encontrasse um obst\u00e1culo?", ("obst\u00e1culo", "pararia")),
             ("E se sua base de carregamento estivesse indispon\u00edvel?", ("retorno para recarga falharia", "interrompida"))
         )
-        for perfil, historico in (({"nome": "Gabi"}, deducao_anterior), ({"nome": "Duda"}, [])):
+        for perfil, historico in (({"nome": "Lina"}, deducao_anterior), ({"nome": "Caio"}, [])):
             for frase, trechos in casos:
                 with self.subTest(perfil=perfil["nome"], frase=frase):
                     resposta = self.perguntar(frase, historico, perfil)
@@ -201,7 +201,7 @@ class RaciocinioVirtual(unittest.TestCase):
     def test_bateria_agora_le_retrato_novo_apos_hipotese_e_pausa_do_gemini(self):
         self.chave.return_value = "ficticia"
         self.gerar.return_value.text = "Minha bateria est\u00e1 em 57%."
-        perfil = {"nome": "Gabi"}
+        perfil = {"nome": "Lina"}
         hipotese = "O que aconteceria se a bateria ca\u00edsse para 5%?"
         pergunta = "Qual \u00e9 o n\u00edvel da sua bateria agora?"
         self.cliente.post("/api/sensores", json={"bateria": 57})
@@ -335,7 +335,7 @@ class RaciocinioVirtual(unittest.TestCase):
         self.chave.return_value = "ficticia"
         self.gerar.return_value.text = "Compare o tempo e a clareza das duas abordagens."
         self.cliente.post("/api/sensores", json={"bateria": 57})
-        resposta = self.perguntar("Compare dois roteiros para apresentar o BIBOU", ["Prefiro roteiro curto"], {"nome": "Gabi"})
+        resposta = self.perguntar("Compare dois roteiros para apresentar o BIBOU", ["Prefiro roteiro curto"], {"nome": "Lina"})
         self.assertEqual(resposta["origem"], "gemini")
         chamada = self.gerar.call_args.kwargs
         conteudo = chamada["contents"]

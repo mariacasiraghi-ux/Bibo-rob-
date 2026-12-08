@@ -4,14 +4,16 @@
   const chave = "bibou_memoria_geral_v1";
   const inicial = [
     { id: "identidade", texto: "Identidade: BIBOU é o robô companheiro do BIBOU OS." },
-    { id: "criadoras", texto: "Criadoras: os nomes ainda não foram informados." },
+    { id: "criadoras", texto: "Criadores oficiais: Duda, Gabi, Maria, Naty e Bernardo. Projeto desenvolvido no SENAI Mecatrônica de Caxias do Sul." },
     { id: "personalidade", texto: "Personalidade: simpática, curiosa e acolhedora." },
     { id: "projeto", texto: "Projeto: o BIBOU OS conecta a interface ao cérebro Python e ao ESP32 virtual." }
   ];
 
   function geral() {
     const salvo = window.localStorage.getItem(chave);
-    return salvo === null ? inicial.map(item => ({ ...item })) : JSON.parse(salvo);
+    return salvo === null ? inicial.map(item => ({ ...item })) : JSON.parse(salvo).map(item =>
+      item.id === "criadoras" && item.texto === "Criadoras: os nomes ainda não foram informados."
+        ? { ...item, texto: inicial[1].texto } : item);
   }
 
   function gravarGeral(itens) {

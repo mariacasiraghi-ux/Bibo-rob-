@@ -2,6 +2,7 @@
 
 import re
 
+from .aprendizado import analisar
 from .contexto_memoria import normalizar_mensagem
 
 
@@ -18,7 +19,8 @@ CONSULTAS = {
     "projeto": re.compile(r"(?:o )?nome do meu projeto|como (?:se chama|chama) meu projeto"),
     "nome": re.compile(r"meu nome|como (?:eu )?me chamo|nome (?:do meu perfil|que (?:eu )?(?:cadastrei|salvei|registrei))"),
     "apelido": re.compile(r"meu apelido|apelido do meu perfil|apelido que (?:eu )?(?:cadastrei|salvei|registrei)"),
-    "preferencias": re.compile(r"minhas preferencias|do que (?:eu )?gosto|preferencias do meu perfil"),
+    "preferencias": re.compile(r"minhas preferencias|do que (?:eu )?gosto|preferencias do meu perfil|"
+                              r"(?:o )?que (?:eu )?gosto de fazer|(?:o )?que (?:eu )?prefiro fazer"),
 }
 RESPOSTAS = {
     "cor": ("Sua cor favorita é {}.", "Ainda não há uma cor favorita salva neste perfil."),
@@ -43,3 +45,52 @@ def responder_campo(campo, perfil, memoria):
     presente, ausente = RESPOSTAS[campo]
     valor = (perfil or {}).get(campo) or memoria.lembrar(campo)
     return presente.format(valor) if valor else ausente
+
+
+ROTULOS_MEMORIA = {
+    "cor favorita(o)": "cor", "animal favorita(o)": "animal",
+    "comida favorita(o)": "comida", "projeto": "projeto", "apelido": "apelido",
+}
+
+
+def campos_de_memorias(memorias):
+    campos = {}
+    for texto in memorias:
+        rotulo, separador, valor = texto.partition(":")
+        campo = ROTULOS_MEMORIA.get(normalizar_mensagem(rotulo))
+        valor = valor.strip().rstrip(".")
+        if separador and campo and 0 < len(valor) <= 100:
+            campos.setdefault(campo, valor)
+        else:
+            for fato in analisar(texto)["fatos"]:
+                campo = fato["chave"].partition(":")[2]
+                if campo in ROTULOS_MEMORIA.values():
+                    campos.setdefault(campo, fato["valor"])
+    return campos
+
+
+def responder_gosto(mensagem, perfil):
+    texto = normalizar_mensagem(mensagem).strip(" .!?")
+    if "?" not in mensagem and not texto.startswith(("voce lembra ", "voce sabe ")):
+        return None
+    consulta = re.fullmatch(r"(?:voce (?:sabe|lembra) (?:(?:se|que) )?)?(?:eu )?gosto de (.+)", texto)
+    if not consulta:
+        return None
+    termo = consulta[1]
+    interesse = {"danca": "dança", "dancar": "dançar"}.get(termo, termo)
+    variantes = ("danca", "dancar") if termo in ("danca", "dancar") else (termo,)
+    padrao = r"(?<!\w)(?:" + "|".join(map(re.escape, variantes)) + r")(?!\w)"
+    dados = perfil or {}
+    for memoria in dados.get("memorias", []):
+        fato = normalizar_mensagem(memoria).rstrip(".")
+        if any(fato == f"nao gosta de {tema}" for tema in variantes):
+            return f"Você registrou que não gosta de {interesse}."
+        if any(fato == f"gosta ou se interessa por {tema}" for tema in variantes):
+            return f"Sim! Você registrou que gosta de {interesse}."
+    preferencias = normalizar_mensagem(dados.get("preferencias", ""))
+    for trecho in re.split(r"[,;.!\n]", preferencias):
+        if re.search(padrao, trecho):
+            if re.search(r"\b(?:nao|odeio|detesto)\b", trecho):
+                return f"Você registrou que não gosta de {interesse}."
+            return f"Sim! {interesse.capitalize()} aparece nas suas preferências."
+    return None

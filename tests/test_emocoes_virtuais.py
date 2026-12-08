@@ -110,13 +110,13 @@ class EmocoesVirtuais(unittest.TestCase):
             for tom in ("carinhoso", "divertido", "curioso", "tranquilo")
         }
         self.assertEqual(len(mensagens), 4)
-        primeira = self.dizer("Passei na prova!", perfil={"nome": "Gabi"})["texto"]
-        repeticao = self.dizer("Passei na prova!", perfil={"nome": "Gabi"},
+        primeira = self.dizer("Passei na prova!", perfil={"nome": "Lina"})["texto"]
+        repeticao = self.dizer("Passei na prova!", perfil={"nome": "Lina"},
                                historico=[{"role": "model", "texto": primeira}])["texto"]
         self.assertNotEqual(primeira, repeticao)
-        gabi = self.dizer("Ainda me sinto assim.", perfil={"nome": "Gabi"},
+        gabi = self.dizer("Ainda me sinto assim.", perfil={"nome": "Lina"},
                           historico=[{"role": "user", "texto": "Estou triste."}])
-        duda = self.dizer("Ainda me sinto assim.", perfil={"nome": "Duda"}, historico=[])
+        duda = self.dizer("Ainda me sinto assim.", perfil={"nome": "Caio"}, historico=[])
         self.assertEqual(gabi["sinal_emocional"], "tristeza")
         self.assertNotIn("sinal_emocional", duda)
         self.sdk.assert_not_called()

@@ -94,15 +94,18 @@ class PersonalidadeBibo:
             "expressao": expressao
         }
 
-    def saudar(self, tom, nome=None, perguntar_nome=False, historico=()):
+    def saudar(self, tom, nome=None, perguntar_nome=False, historico=(), informal=False):
         saudacao = PERSONALIDADES[tom][1]
+        prefixo = "Oiii" if informal else "Oi"
         expressao = "calmo" if tom == "tranquilo" else "feliz"
         alternativa = SAUDACOES_ALTERNATIVAS[tom]
         if perguntar_nome:
             saudacao += " Como você gostaria que eu chamasse você?"
             alternativa = f"Pode me chamar de {NOME}. Se quiser, diga como devo chamar você."
         elif nome:
-            saudacao = f"Oi, {nome}! {saudacao}"
+            saudacao = f"{prefixo}, {nome}! {saudacao}"
+        elif informal:
+            saudacao = f"{prefixo}! {saudacao}"
         return self.resposta_local(variar((saudacao, alternativa), historico), expressao)
 
     def responder_identidade(self, tipo, tom, memoria_geral, origem_entrada):

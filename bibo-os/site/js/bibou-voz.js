@@ -478,7 +478,8 @@
   }
 
   function textoParaVoz(texto) {
-    return texto.replace(/\[\[bibou:[^\]]*\]\]/gi, " ")
+    return texto.normalize("NFC").replace(/\[\[\s*(?:bibou:)?[\w-]+\s*\]\]/gi, " ")
+      .replace(/\bBIBOU\b/gi, "Bibo")
       .replace(/!?(?:\[([^\]]+)\])\([^)]+\)/g, "$1")
       .replace(/https?:\/\/\S+/gi, " ")
       .replace(/<\/?[a-z][^>]*>/gi, " ")

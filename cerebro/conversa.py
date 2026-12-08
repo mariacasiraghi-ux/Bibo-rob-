@@ -5,9 +5,10 @@ from inteligencia import InteligenciaBibo
 from emocoes import expressao_da_resposta, perceber_sinal, reagir
 from identidade import PERSONALIDADE_PADRAO, consulta_identidade, saudacao_simples
 from raciocinio import pedido_planejamento, pedido_reflexivo, planejar, raciocinar, refere_ao_robo
+from cerebro.emojis import limpar_expressao_gerada
 from cerebro.contexto_memoria import consulta_memoria_explicita, consulta_recente
 from cerebro.ia_offline import responder_local_generativo
-from cerebro.consultas_perfil import consulta_campo, responder_campo
+from cerebro.consultas_perfil import consulta_campo, responder_campo, responder_gosto
 
 
 ESTILOS_CONVERSA = {
@@ -42,7 +43,7 @@ class ConversaBibo:
 
     def responder(self, mensagem, historico=None, estilo="fofo", perfil=None, memoria_geral=None, fatos=None, estado=None,
                   tom_personalidade=PERSONALIDADE_PADRAO, origem_entrada="texto", navegador_offline=False,
-                  contexto_local=False, contexto_assunto=None, lembrancas=None, consulta_lembrancas=False):
+                  contexto_local=False, contexto_assunto=None, lembrancas=None, consulta_lembrancas=False, preferencias_online=None):
         mensagem = mensagem.strip()
 
         if not mensagem:
@@ -74,6 +75,8 @@ class ConversaBibo:
             )
         elif campo := consulta_campo(mensagem):
             resposta = personalidade.resposta_local(responder_campo(campo, perfil, personalidade.memoria))
+        elif gosto := responder_gosto(mensagem, perfil):
+            resposta = personalidade.resposta_local(gosto, "feliz")
         elif perfil is not None and nome_declarado:
             declarado = nome_declarado[1].strip(" .!?")
             resposta = personalidade.resposta_local(f"Prazer, {declarado}!", "feliz")
@@ -81,7 +84,7 @@ class ConversaBibo:
                 resposta["nome_informado"] = declarado
         elif saudacao_simples(mensagem):
             resposta = personalidade.saudar(tom_personalidade, nome, perguntar_nome=perfil is not None and not nome,
-                                               historico=contexto)
+                                               historico=contexto, informal=bool(re.match(r"oi{2,}\b", texto)))
         else:
             resposta = personalidade.responder(mensagem, somente_utilidades=True)
             if perfil is not None and resposta and resposta["texto"].startswith(("Vou lembrar", "Prontinho! Esqueci")):
@@ -128,7 +131,7 @@ class ConversaBibo:
             else:
                 resposta = self._responder_online(
                     mensagem, [] if contexto_local else assunto, estilo,
-                    None if contexto_local else perfil, [] if contexto_local else memoria_geral,
+                    preferencias_online if contexto_local else perfil, [] if contexto_local else memoria_geral,
                     fatos, estado, tom_personalidade
                 )
 
@@ -143,7 +146,11 @@ class ConversaBibo:
                 resposta = {**personalidade.resposta_local(proposta, "calmo"), "origem": "raciocinio_local"}
 
         if resposta.get("origem") == "contingencia" and not refere_ao_robo(mensagem):
-            resposta = responder_local_generativo(mensagem) or resposta
+            local = responder_local_generativo(mensagem, contexto, tom_personalidade)
+            if local:
+                if resposta.get("motivo_ia"):
+                    local["motivo_ia"] = resposta["motivo_ia"]
+                resposta = local
 
         if (resposta.get("origem") == "contingencia" and pedido_reflexivo(mensagem)
             and not texto.startswith("por que ")):
@@ -157,7 +164,11 @@ class ConversaBibo:
             resposta["texto"] = local["texto"]
             resposta["expressao"] = local["expressao"]
 
-        if resposta.get("origem") == "gemini":
+        if resposta.get("origem") == "ia_offline":
+            texto_gerado, expressao = limpar_expressao_gerada(resposta["texto"])
+            resposta["texto"] = texto_gerado or texto_contingencia(mensagem, "sem_resposta")
+            resposta["expressao"] = expressao or expressao_da_resposta(sinal, resposta["texto"])
+        if resposta.get("origem") == "gemini" and not resposta.pop("expressao_marcada", False):
             resposta["expressao"] = expressao_da_resposta(sinal, resposta["texto"])
         if sinal:
             resposta["sinal_emocional"] = sinal

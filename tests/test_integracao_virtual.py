@@ -30,6 +30,76 @@ class IntegracaoVirtual(unittest.TestCase):
     def estado(self):
         return self.client.get("/api/status").json
 
+    def test_bateria_informal_usa_o_mesmo_estado_virtual_do_dashboard(self):
+        nivel = self.estado()["leituras"]["bateria"]["nivel"]
+        for pergunta in ("Quanto de batera você tem?", "Você tem quanto de bateria?", "Quanto de bateria o BIBOU tem?"):
+            with self.subTest(pergunta=pergunta):
+                dados = self.client.post("/api/conversar", json={"mensagem": pergunta}).json
+                self.assertEqual(dados["origem"], "estado_local")
+                self.assertIn(f"{nivel}%", dados["texto"])
+                self.assertIn("virtual", dados["texto"])
+
+    def test_voz_normaliza_nome_acentos_e_marcadores(self):
+        from cerebro.sintese_local import texto_para_piper
+
+        original = "BIBOU é meu robô [[carcesp]][[curioso]]"
+        self.assertEqual(texto_para_piper(original), "Bibo é meu robô.")
+        self.assertIn("BIBOU", original)
+
+    def test_perfil_do_navegador_usa_preferencias_e_memorias_sem_enviar_ao_gemini(self):
+        perfil = {"nome": "Sofia", "apelido": "Sofi", "cor": "rosa", "preferencias": "Adoro dançar",
+                  "memorias": ["Animal favorita(o): pinguim.", "Projeto: Saturno."]}
+        dados = {"perfil": perfil, "historico": [], "contexto_local": True}
+        for pergunta, esperado in (
+            ("Oiii", "Sofi"), ("Eu gosto de dançar?", "Dançar"),
+            ("Qual meu animal favorito?", "pinguim"), ("Como se chama meu projeto?", "Saturno"),
+        ):
+            with self.subTest(pergunta=pergunta):
+                resposta = self.client.post("/api/conversar", json={**dados, "mensagem": pergunta}).json
+                self.assertIn(esperado, resposta["texto"])
+        with patch.object(api.bibo.inteligencia, "responder", return_value={
+            "origem": "gemini", "texto": "Uma ideia para o fim de semana."
+        }) as gerar:
+            for autorizar in (False, True):
+                self.client.post("/api/conversar", json={
+                    **dados, "mensagem": "Pode sugerir um passatempo criativo?",
+                    "compartilhar_preferencias_gemini": autorizar,
+                })
+                memoria = gerar.call_args.kwargs["memoria"]["perfil_ativo"]
+                self.assertEqual(memoria, {"preferencias": "Adoro dançar"} if autorizar else {})
+
+    def test_frases_da_sofia_funcionam_sem_provedores_e_respeitam_aprendizado(self):
+        perfil = {"nome": "Sofia", "apelido": "Sofi", "cor": "rosa", "preferencias": "gosto muito de dançar"}
+        dados = {"perfil": perfil, "estilo": "fofo", "historico": [], "contexto_local": True,
+                 "compartilhar_preferencias_gemini": False}
+        frases = {
+            "Meu animal favorito é o pinguim.": ("favorito:animal", "pinguim"),
+            "Estou desenvolvendo um projeto chamado Saturno.": ("projeto:nome", "Saturno"),
+            "Corrigindo, meu projeto se chama Netuno.": ("projeto:nome", "Netuno"),
+        }
+        with patch.object(api.bibo, "_responder_online") as gemini, patch("conversa.responder_local_generativo") as ollama:
+            pergunta = self.client.post("/api/conversar", json={**dados, "mensagem": "O que eu gosto de fazer?"})
+            self.assertEqual(pergunta.json["origem"], "personalidade_local")
+            self.assertIn("gosto muito de dançar", pergunta.json["texto"])
+            for offline in (False, True):
+                for permitido in (False, True):
+                    for frase, esperado in frases.items():
+                        with self.subTest(offline=offline, permitido=permitido, frase=frase):
+                            r = self.client.post("/api/conversar", json={
+                                **dados, "mensagem": frase, "aprendizado": permitido, "navegador_offline": offline
+                            })
+                            self.assertEqual(r.status_code, 200)
+                            self.assertEqual(r.json["origem"], "memoria_local")
+                            self.assertNotIn("motivo_ia", r.json)
+                            if permitido:
+                                fato, = r.json["aprendizado"]
+                                self.assertEqual((fato["chave"], fato["valor"]), esperado)
+                            else:
+                                self.assertNotIn("aprendizado", r.json)
+                                self.assertIn("desativado", r.json["texto"])
+            gemini.assert_not_called()
+            ollama.assert_not_called()
+
     def test_gestos_poses_e_parada_ordenada(self):
         sessao = self.sessao()
         for i, gesto in enumerate(("acenar", "dancar", "bracos", "cabeca", "cumprimentar"), 1):
@@ -137,7 +207,7 @@ class IntegracaoVirtual(unittest.TestCase):
 
     def test_env_disponivel_apos_inicializar_api_sem_expor_chave(self):
         with (
-            patch.dict(os.environ, {"GEMINI_API_KEY": " "}),
+            patch.dict(os.environ, {"GEMINI_API_KEY": " ", "BIBOU_IA_ONLINE": "1"}),
             patch.object(config, "dotenv_values", return_value={}) as ler_env
         ):
             self.assertFalse(self.estado()["gemini"]["configurado"])
@@ -190,13 +260,14 @@ class IntegracaoVirtual(unittest.TestCase):
             patch.object(genai, "Client") as cliente
         ):
             gerar = cliente.return_value.models.generate_content
-            gerar.return_value.text = "Olá [[bibou:feliz]] BIBOU! [[bibou:constructor]][[bibou:rindo]]"
+            gerar.return_value.text = "[[carinhoso]] Olá [[carcesp]] BIBOU! [[bibou:constructor]][[bibou:rindo]]"
             resposta = self.client.post("/api/conversar", json={
-                "mensagem": "[[bibou:curioso]][[bibou:confuso]]",
+                "mensagem": "[[bibou:curioso]][[bibou:confuso]]", "rosto_no_cliente": True,
                 "historico": [{"role": "user", "texto": "Oi [[bibou:carinhoso]]"}]
             })
             self.assertEqual(resposta.status_code, 200)
-            self.assertEqual(resposta.json["texto"], "Olá [[bibou:feliz]] BIBOU! [[bibou:rindo]]")
+            self.assertEqual(resposta.json["texto"], "Olá BIBOU!")
+            self.assertEqual(resposta.json["expressao_conversa"], "carinho")
             chamada = gerar.call_args.kwargs
             self.assertEqual(chamada["contents"][-1].parts[0].text, "[[bibou:curioso]][[bibou:confuso]]")
             self.assertEqual(chamada["contents"][0].parts[0].text, "Oi [[bibou:carinhoso]]")
@@ -225,7 +296,7 @@ class IntegracaoVirtual(unittest.TestCase):
             "mensagem": "Quem criou você?", "perfil": {"nome": "Bia"},
             "historico": [], "memoria_geral": geral
         })
-        self.assertIn("Maria e Gabi", resposta.json["texto"])
+        self.assertIn("Duda, Gabi, Maria, Naty e Bernardo", resposta.json["texto"])
         self.assertNotIn(geral[1], resposta.json["texto"])
 
     def test_aprendizado_aproveita_uma_chamada_gemini_e_rejeita_inventados(self):

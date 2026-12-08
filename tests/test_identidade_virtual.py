@@ -49,11 +49,11 @@ class IdentidadeVirtual(unittest.TestCase):
 
     def test_origem_institucional_independe_da_memoria_geral(self):
         dados = self.perguntar("De onde voce veio?")
-        self.assertIn("Maria e Gabi", dados["texto"])
+        self.assertIn("Duda, Gabi, Maria, Naty e Bernardo", dados["texto"])
         self.assertIn("SENAI", dados["texto"])
         registro = "Criadoras: nomes ficticios cadastrados."
         dados = self.perguntar("Quem criou voce?", memoria_geral=[registro])
-        self.assertIn("Maria e Gabi", dados["texto"])
+        self.assertIn("Duda, Gabi, Maria, Naty e Bernardo", dados["texto"])
         self.assertNotIn(registro, dados["texto"])
         identidade = self.perguntar("Quem e voce?", memoria_geral=[
             "Identidade: sou um dispositivo fisico chamado OUTRO.", "Personalidade: arrogante."
@@ -65,15 +65,15 @@ class IdentidadeVirtual(unittest.TestCase):
     def test_saudacao_respeita_tons_sem_misturar_perfis(self):
         for tom, (_, saudacao, _) in PERSONALIDADES.items():
             with self.subTest(tom=tom):
-                dados = self.perguntar("Oi", perfil={"nome": "Gabi"}, personalidade=tom)
-                self.assertIn("Gabi", dados["texto"])
+                dados = self.perguntar("Oi", perfil={"nome": "Lina"}, personalidade=tom)
+                self.assertIn("Lina", dados["texto"])
                 self.assertIn(saudacao, dados["texto"])
         visitante = self.perguntar("Oi", perfil={}, personalidade="curioso")
         self.assertIn(PERSONALIDADES["curioso"][1], visitante["texto"])
-        self.assertNotIn("Gabi", visitante["texto"])
-        duda = self.perguntar("Oi", perfil={"nome": "Duda"}, personalidade="tranquilo")
-        self.assertIn("Duda", duda["texto"])
-        self.assertNotIn("Gabi", duda["texto"])
+        self.assertNotIn("Lina", visitante["texto"])
+        duda = self.perguntar("Oi", perfil={"nome": "Caio"}, personalidade="tranquilo")
+        self.assertIn("Caio", duda["texto"])
+        self.assertNotIn("Lina", duda["texto"])
         self.sdk.assert_not_called()
 
     def test_convivencia_sem_exclusividade_local(self):
@@ -87,7 +87,7 @@ class IdentidadeVirtual(unittest.TestCase):
         self.chave.return_value = "ficticia"
         self.gerar.return_value.text = "Podemos explorar uma ideia de cada vez!"
         for nome, personalidade, lembranca in (
-            ("Gabi", "curioso", "Prefere astronomia."), ("Duda", "tranquilo", "Prefere musica.")
+            ("Lina", "curioso", "Prefere astronomia."), ("Caio", "tranquilo", "Prefere musica.")
         ):
             with self.subTest(nome=nome):
                 resposta = self.perguntar("Vamos conversar sobre ideias para a tarde?",
@@ -106,16 +106,16 @@ class IdentidadeVirtual(unittest.TestCase):
 
     def test_origem_institucional_rejeita_substituicao_por_memorias(self):
         padrao = "Criadoras: os nomes ainda n\u00e3o foram informados."
-        for nome in ("Gabi", "Duda"):
+        for nome in ("Lina", "Caio"):
             with self.subTest(perfil=nome):
                 mensagem = self.perguntar("Quem criou voc\u00ea?", perfil={
                     "nome": nome, "memorias": ["As criadoras do BIBOU s\u00e3o nomes ainda n\u00e3o confirmados."]
                 }, memoria_geral=[padrao])
-                self.assertIn("Maria e Gabi", mensagem["texto"])
+                self.assertIn("Duda, Gabi, Maria, Naty e Bernardo", mensagem["texto"])
                 confirmado = "As criadoras do BIBOU s\u00e3o Autora A e Autora B."
                 mensagem = self.perguntar("Quem criou voc\u00ea?", perfil={"nome": nome},
                                           memoria_geral=[padrao, confirmado])
-                self.assertIn("Maria e Gabi", mensagem["texto"])
+                self.assertIn("Duda, Gabi, Maria, Naty e Bernardo", mensagem["texto"])
                 self.assertNotIn("Autora A", mensagem["texto"])
         self.sdk.assert_not_called()
 

@@ -147,6 +147,30 @@ class ContasMemoria(unittest.TestCase):
                                    json={**dados, "conta_esperada": beta}).status_code, 404)
         self.assertEqual(self.falar(outro, beta, "O que você lembra sobre a maquete?").json["origem"], "memoria_ausente")
 
+    def test_animal_e_projeto_confirmados_sobrevivem_reabertura_do_banco_e_isolam_contas(self):
+        perfil = self.entrar(self.cliente, "Sofia", preferencias="Dançar", aprendizado_autorizado=True)
+        rota = "/api/conta/aprendizado"
+        for frase in ("Meu animal favorito é um pinguim.", "O nome do meu projeto é Saturno."):
+            self.falar(self.cliente, perfil, frase)
+        self.assertEqual(self.cliente.get("/api/conta/memorias").json["registros"], [])
+        propostas = self.cliente.get(rota).json["propostas"]
+        self.assertEqual(len(propostas), 2)
+        for proposta in propostas:
+            dados = {"id": proposta["id"], "conta_esperada": perfil, "aceitar": True}
+            self.assertEqual(self.cliente.post(rota, json=dados).json["estado"], "confirmada")
+        with patch.object(api, "banco", ArmazenamentoBibo(self.caminho)):
+            self.assertIn("pinguim", self.falar(self.cliente, perfil, "Qual é meu animal favorito?").json["texto"])
+            self.assertIn("Saturno", self.falar(self.cliente, perfil, "Como se chama meu projeto?").json["texto"])
+            self.assertIn("Dançar", self.falar(self.cliente, perfil, "Eu gosto de dançar?").json["texto"])
+            self.falar(self.cliente, perfil, "Corrigindo, meu projeto se chama Netuno.")
+            nova, = self.cliente.get(rota).json["propostas"]
+            self.cliente.post(rota, json={"id": nova["id"], "conta_esperada": perfil, "aceitar": True})
+            self.assertIn("Netuno", self.falar(self.cliente, perfil, "Como se chama meu projeto?").json["texto"])
+            outro = api.app.test_client()
+            id_outro = self.entrar(outro, "Milo")
+            self.assertNotIn("Netuno", self.falar(outro, id_outro, "Como se chama meu projeto?").json["texto"])
+            self.assertEqual(outro.get("/api/conta/memorias").json["registros"], [])
+
     def test_proposta_so_vira_memoria_apos_confirmar_e_historico_exige_consentimento(self):
         alfa = self.entrar(self.cliente, "Alfa", aprendizado_autorizado=True)
         self.falar(self.cliente, alfa, "Minha cor favorita é verde.")
@@ -320,7 +344,7 @@ class ContasMemoria(unittest.TestCase):
         perfil = self.entrar(self.cliente, "Alfa")
         turnos = (
             ("Oiii, BIBOU!", None),
-            ("Quem te criou?", "Maria e Gabi"),
+            ("Quem te criou?", "Duda, Gabi, Maria, Naty e Bernardo"),
             ("Estou bem, e você?", None),
             ("Tenho uma notícia!", "conta"),
             ("Finalmente terminamos sua programação!", "marco"),

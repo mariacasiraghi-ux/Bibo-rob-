@@ -34,7 +34,7 @@ TEMAS = {
     "astronomia", "robotica", "programacao", "musica", "cinema", "desenho", "pintura",
     "fotografia", "leitura", "livros", "poesia", "ficcao cientifica", "fantasia", "matematica",
     "ciencias", "historia", "geografia", "tecnologia", "natureza", "jardinagem", "culinaria",
-    "futebol", "volei", "basquete", "natacao", "corrida", "ciclismo", "danca", "xadrez",
+    "futebol", "volei", "basquete", "natacao", "corrida", "ciclismo", "danca", "dancar", "xadrez",
     "jogos", "videogame", "viagens", "animais", "gatos", "cachorros", "anime", "rock",
     "pop", "jazz", "samba", "mpb", "pizza", "chocolate", "sorvete", "cafe", "cha",
     "massas", "macarrao", "lasanha", "sushi", "frutas", "praia", "montanhas", "trilhas"
@@ -46,7 +46,11 @@ PREFERENCIA = re.compile(
     r"desgosto de) (?P<valor>" + TEMAS_RE + r")(?:(?:\s+e\s+|,\s*)(?:" + TEMAS_RE + r"))*"
 )
 FAVORITO = re.compile(r"(?:minha|meu) (?P<campo>cor|animal|comida|esporte|genero musical) favorit[ao] (?:agora )?e (?P<valor>[a-z ]+)")
-PROJETO = re.compile(r"(?:eu )?(?:estou (?:desenvolvendo|criando|fazendo)|trabalho em) (?:um |meu )?projeto chamado (?P<valor>[a-z][a-z0-9 -]{0,59})")
+PROJETO = re.compile(
+    r"(?:(?:eu )?(?:estou (?:desenvolvendo|criando|fazendo)|trabalho em) (?:um |meu )?projeto chamado|"
+    r"(?:o )?nome (?:d[eo] meu|do) projeto (?:agora )?e|meu projeto (?:agora )?(?:se chama|e)) "
+    r"(?P<valor>[a-z][a-z0-9 -]{0,59})"
+)
 ANIMAL = re.compile(r"(?:[oa] )?[a-z]+(?:[- ][a-z]+){0,3}")
 PESSOAL = re.compile(r"(?P<campo>meu nome (?:e|de registro e)|meu apelido e|me chamo|meu hobby e) (?P<valor>[a-z][a-z -]{0,59})")
 CAMPOS_PESSOAIS = {"meu apelido e": "apelido", "meu hobby e": "hobby"}
@@ -75,9 +79,11 @@ def analisar(texto):
         geral = GERAL.fullmatch(trecho)
         if favorito:
             campo, valor = favorito.group("campo", "valor")
+            valor_original = next((parte.strip()[-len(valor):] for parte in re.split(r"[.!;\n]+", texto)
+                                   if normalizar(parte.strip()).endswith(valor)), valor)
             if valor in (CORES if campo == "cor" else TEMAS) or (campo == "animal" and ANIMAL.fullmatch(valor)):
                 if campo == "animal":
-                    valor = re.sub(r"^[oa] ", "", valor)
+                    valor = re.sub(r"^(?:o|a|um|uma) ", "", valor_original, flags=re.IGNORECASE)
                 chave = "favorito:" + campo
                 fatos[chave] = {"chave": chave, "valor": valor, "texto": f"{campo.capitalize()} favorita(o): {valor}."}
         elif projeto or pessoal:
@@ -93,6 +99,7 @@ def analisar(texto):
             negativo = verbo.startswith(("nao", "deixei", "desgosto"))
             temas = [valor, *re.findall(r"(?:\s+e\s+|,\s*)(" + TEMAS_RE + r")", trecho[gosto.end("valor"):])]
             for tema in temas:
+                tema = "danca" if tema == "dancar" else tema
                 chave = "gosto:" + tema
                 fatos[chave] = {"chave": chave, "valor": "nao" if negativo else "sim",
                                 "texto": f"{'Não gosta de' if negativo else 'Gosta ou se interessa por'} {tema}."}

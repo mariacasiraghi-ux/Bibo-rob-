@@ -39,7 +39,7 @@ class ConversaGemini(unittest.TestCase):
         }).get_json()
 
     def test_gabi_duda_e_sem_perfil_usam_mesmo_modelo_com_contextos_isolados(self):
-        for nome in ("Gabi", "Duda", None, "Gabi"):
+        for nome in ("Lina", "Caio", None, "Lina"):
             with self.subTest(perfil=nome):
                 resposta = self.mensagem(nome)
                 self.assertEqual(resposta["origem"], "gemini")
@@ -54,10 +54,10 @@ class ConversaGemini(unittest.TestCase):
         self.assertEqual(self.gerar.call_count, 4)
 
     def test_pergunta_longa_e_resposta_local_com_origem(self):
-        self.assertEqual(self.mensagem("Gabi", "Pode sugerir um apelido?")["origem"], "gemini")
-        self.assertEqual(self.mensagem("Gabi", "Qual e meu nome?")["origem"], "personalidade_local")
+        self.assertEqual(self.mensagem("Lina", "Pode sugerir um apelido?")["origem"], "gemini")
+        self.assertEqual(self.mensagem("Lina", "Qual e meu nome?")["origem"], "personalidade_local")
         pergunta = "Explique este problema: " + "exemplo " * 100
-        self.assertEqual(self.mensagem("Duda", pergunta)["origem"], "gemini")
+        self.assertEqual(self.mensagem("Caio", pergunta)["origem"], "gemini")
         self.assertEqual(self.gerar.call_args.kwargs["contents"][-1].parts[0].text, pergunta.strip())
 
     def test_conexao_transitoria_faz_uma_unica_nova_tentativa(self):
@@ -67,17 +67,17 @@ class ConversaGemini(unittest.TestCase):
         self.assertEqual(api.app.test_client().get("/api/status").json["gemini"]["ultimas_tentativas"], 2)
         self.relogio.sleep.assert_called_once_with(0.25)
         eventos = api.app.test_client().get("/api/status").json["gemini"]["consultas_recentes"]
-        self.assertEqual(set(eventos[-1]), {"em", "resultado", "tentativas", "latencia_ms"})
+        self.assertEqual(set(eventos[-1]), {"em", "resultado", "tentativas", "latencia_ms", "status_http"})
         self.assertEqual(eventos[-1]["tentativas"], 2)
         self.assertEqual(eventos[-1]["resultado"], "disponivel")
 
     def test_resposta_seguida_de_timeout_preserva_local_e_fecha_cliente(self):
-        self.assertEqual(self.mensagem("Gabi")["origem"], "gemini")
+        self.assertEqual(self.mensagem("Lina")["origem"], "gemini")
         self.gerar.side_effect = TimeoutError
-        self.assertEqual(self.mensagem("Gabi")["motivo_ia"], "tempo_esgotado")
+        self.assertEqual(self.mensagem("Lina")["motivo_ia"], "tempo_esgotado")
         self.assertEqual(self.cliente.return_value.close.call_count, 2)
-        self.assertEqual(self.mensagem("Gabi", "Que coisa boa, tenho uma notícia!")["origem"], "personalidade_local")
-        self.assertEqual(self.mensagem("Gabi", "Estou bem e você?")["origem"], "personalidade_local")
+        self.assertEqual(self.mensagem("Lina", "Que coisa boa, tenho uma notícia!")["origem"], "personalidade_local")
+        self.assertEqual(self.mensagem("Lina", "Estou bem e você?")["origem"], "personalidade_local")
         self.assertEqual(self.gerar.call_count, 2)
         self.assertEqual(self.mensagem()["motivo_ia"], "tempo_esgotado")
         self.assertEqual(self.gerar.call_count, 2)
@@ -95,14 +95,15 @@ class ConversaGemini(unittest.TestCase):
         self.gerar.side_effect = ClientError(429, {"error": {"details": [{
             "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "12.5s"
         }]}})
-        falha = self.mensagem("Gabi")
+        falha = self.mensagem("Lina")
         self.assertEqual((falha["origem"], falha["motivo_ia"], falha["espera_segundos"]),
                          ("contingencia", "limite_atingido", 13))
-        self.assertEqual(self.mensagem("Duda")["origem"], "contingencia")
+        self.assertEqual(self.mensagem("Caio")["origem"], "contingencia")
         self.assertEqual(self.gerar.call_count, 1)
         self.relogio.monotonic.return_value = 113
         status = api.app.test_client().get("/api/status").json["gemini"]
         self.assertEqual(status["estado"], "pronto_para_tentar")
+        self.assertEqual(status["consultas_recentes"][-1]["status_http"], 429)
         self.gerar.side_effect = None
         self.assertEqual(self.mensagem()["origem"], "gemini")
         self.assertEqual(api.app.test_client().get("/api/status").json["gemini"]["estado"], "disponivel")
@@ -110,21 +111,21 @@ class ConversaGemini(unittest.TestCase):
     def test_sobrecarga_respeita_retry_after_sem_sondagens(self):
         resposta = SimpleNamespace(headers={"Retry-After": "17"})
         self.gerar.side_effect = ServerError(503, {}, resposta)
-        self.assertEqual(self.mensagem("Duda")["espera_segundos"], 17)
+        self.assertEqual(self.mensagem("Caio")["espera_segundos"], 17)
         self.assertEqual(api.app.test_client().get("/api/status").json["gemini"]["estado"],
                          "servico_indisponivel")
         self.assertEqual(self.mensagem()["espera_segundos"], 17)
         self.assertEqual(self.gerar.call_count, 1)
         self.relogio.monotonic.return_value = 117
         self.gerar.side_effect = None
-        self.assertEqual(self.mensagem("Gabi")["origem"], "gemini")
+        self.assertEqual(self.mensagem("Lina")["origem"], "gemini")
         self.assertEqual(self.gerar.call_count, 2)
         self.assertEqual(self.cliente.call_args.kwargs["http_options"].retry_options.attempts, 1)
 
     def test_campos_privados_nao_sao_enviados_ao_sdk(self):
         resposta = api.app.test_client().post("/api/conversar", json={
             "mensagem": "Sugira uma atividade para hoje.",
-            "perfil": {"nome": "Gabi", "preferencias": "Minha senha e INTEIRAMENTE-FICTICIA",
+            "perfil": {"nome": "Lina", "preferencias": "Minha senha e INTEIRAMENTE-FICTICIA",
                        "memorias": ["Minha senha e SIMULADA", "Gosta de xadrez"]},
             "historico": [],
             "memoria_geral": ["Meu telefone e FICTICIO", "Identidade: BIBOU"]
@@ -133,7 +134,7 @@ class ConversaGemini(unittest.TestCase):
         partes = self.gerar.call_args.kwargs["contents"][-1].parts
         dados = json.loads(partes[1].text.split(": ", 1)[1])
         self.assertEqual(dados, {"geral": ["Identidade: BIBOU"], "perfil_ativo": {
-            "nome": "Gabi", "memorias": ["Gosta de xadrez"]
+            "nome": "Lina", "memorias": ["Gosta de xadrez"]
         }})
 
     def test_consulta_simultanea_nao_mistura_contextos_nem_duplica_requisicao(self):
@@ -147,10 +148,10 @@ class ConversaGemini(unittest.TestCase):
 
         self.gerar.side_effect = consulta
         with ThreadPoolExecutor(max_workers=1) as executor:
-            primeira = executor.submit(self.mensagem, "Gabi")
+            primeira = executor.submit(self.mensagem, "Lina")
             try:
                 self.assertTrue(entrou.wait(timeout=2))
-                self.assertEqual(self.mensagem("Duda")["motivo_ia"], "ocupado")
+                self.assertEqual(self.mensagem("Caio")["motivo_ia"], "ocupado")
             finally:
                 liberar.set()
             self.assertEqual(primeira.result(timeout=3)["origem"], "gemini")

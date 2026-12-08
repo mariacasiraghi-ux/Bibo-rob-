@@ -64,7 +64,11 @@ document.addEventListener("DOMContentLoaded", () => {
           inconsistente: "Inconsistente", indisponivel: "Indisponível" })[dados.sqlite.estado]],
         ["Backups locais", dados.backups_locais],
         ["Gemini", dados.gemini.estado],
-        ["Piper configurado", simNao(dados.piper_configurado)],
+        ["Piper", ({
+          dependencia_ausente: "Dependência ausente", sem_configuracao: "Modelo não configurado",
+          modelo_ausente: "Modelo ou ficha ausente", modelo_invalido: "Arquivo de modelo vazio",
+          modelo_inacessivel: "Arquivo inacessível", arquivos_disponiveis: "Arquivos disponíveis para síntese"
+        })[dados.piper_estado] || (dados.piper_configurado ? "Configurado" : "Não configurado")],
         ["IA generativa offline configurada", simNao(dados.ollama_configurado)]
       ];
       const elementos = linhas.map(([rotulo, valor]) => {

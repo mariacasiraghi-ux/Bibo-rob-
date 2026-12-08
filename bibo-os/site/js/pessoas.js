@@ -31,7 +31,8 @@ document.addEventListener("DOMContentLoaded", () => {
     form.reset();
     if (perfil) {
       for (const campo of form.elements) {
-        if (campo.name) campo.value = perfil[campo.name];
+        if (campo.type === "checkbox") campo.checked = perfil[campo.name] === true;
+        else if (campo.name) campo.value = perfil[campo.name];
       }
     }
     $("tituloPerfil").textContent = perfil ? "Editar perfil" : "Cadastrar pessoa";
@@ -98,7 +99,10 @@ document.addEventListener("DOMContentLoaded", () => {
     evento.preventDefault();
     executar(() => {
       const perfil = pessoas.salvar(Object.fromEntries(new FormData(form)), idPerfil);
-      if (perfil) editar(perfil);
+      if (perfil) {
+        pessoas.autorizarAprendizado(perfil.id, form.elements.aprendizado.checked);
+        editar(pessoas.obter(perfil.id));
+      }
       aviso.textContent = perfil ? "Perfil salvo." : "Confira o nome e o tipo de perfil.";
     });
   });

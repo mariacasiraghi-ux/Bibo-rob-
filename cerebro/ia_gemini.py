@@ -9,13 +9,25 @@ from email.utils import parsedate_to_datetime
 
 from hashlib import sha256
 
-try:
-    from httpx2 import ConnectError, TimeoutException, TransportError
-except ImportError:
-    try:
-        from httpx import ConnectError, TimeoutException, TransportError
-    except ImportError:
-        ConnectError, TimeoutException, TransportError = ConnectionRefusedError, TimeoutError, OSError
+from importlib import import_module
+
+
+def _erros_transporte():
+    conexao, timeout, transporte = [ConnectionRefusedError], [TimeoutError], [OSError]
+    for nome in ("httpx2", "httpx"):
+        try:
+            cliente = import_module(nome)
+        except ImportError:
+            continue
+        conexao.append(cliente.ConnectError)
+        timeout.append(cliente.TimeoutException)
+        transporte.append(cliente.TransportError)
+    return tuple(conexao), tuple(timeout), tuple(transporte)
+
+
+ERROS_CONEXAO, ERROS_TIMEOUT, ERROS_TRANSPORTE = _erros_transporte()
+# Alias da exceção do transporte principal para os chamadores existentes.
+ConnectError = ERROS_CONEXAO[-1]
 
 from google import genai
 from google.genai import types
@@ -24,15 +36,15 @@ from google.genai.errors import ClientError, ServerError
 
 from config import MODELO_GEMINI, TIMEOUT_IA, obter_chave_gemini
 if __package__:
-    from .conversa_natural import INSTRUCAO_CONVERSA, preservar_formato, suavizar_rotulos
+    from .conversa_natural import INSTRUCAO_CONVERSA, suavizar_rotulos
     from .identidade import NOME, PERSONALIDADE_PADRAO, instrucao_identidade
     from .aprendizado import ordenar_fatos
-    from .emojis import EMOJIS_BIBOU, limitar_emojis_bibou, validar_emojis_bibou
+    from .emojis import EMOJIS_BIBOU, limpar_expressao_gerada
 else:
-    from conversa_natural import INSTRUCAO_CONVERSA, preservar_formato, suavizar_rotulos
+    from conversa_natural import INSTRUCAO_CONVERSA, suavizar_rotulos
     from identidade import NOME, PERSONALIDADE_PADRAO, instrucao_identidade
     from aprendizado import ordenar_fatos
-    from emojis import EMOJIS_BIBOU, limitar_emojis_bibou, validar_emojis_bibou
+    from emojis import EMOJIS_BIBOU, limpar_expressao_gerada
 
 
 INSTRUCAO_EMOJIS = (
@@ -80,6 +92,7 @@ class IAGeminiBibo:
         self._configuracao = None
         self.ultima_latencia_ms = None
         self.ultimas_tentativas = 0
+        self.ultimo_status_http = None
         self._historico_diagnostico = deque(maxlen=12)
         self._diagnostico_lock = threading.Lock()
 
@@ -162,6 +175,7 @@ class IAGeminiBibo:
             self.bloqueado_ate = 0
             inicio = time.monotonic()
             self.ultimas_tentativas = 0
+            self.ultimo_status_http = None
             try:
                 return self._gerar(chave, pergunta, historico, tom, memoria, fatos, catalogo, estado, personalidade)
             finally:
@@ -172,6 +186,7 @@ class IAGeminiBibo:
                         "resultado": self.motivo,
                         "tentativas": self.ultimas_tentativas,
                         "latencia_ms": self.ultima_latencia_ms,
+                        "status_http": self.ultimo_status_http,
                     })
         finally:
             self._consulta.release()
@@ -296,7 +311,7 @@ class IAGeminiBibo:
             inicio_envio = time.monotonic()
             try:
                 resposta = gerar()
-            except ConnectError:
+            except ERROS_CONEXAO:
                 # Repetir uma vez apenas se a conex?o falhou antes de enviar a requisi??o.
                 if time.monotonic() - inicio_envio > 2:
                     raise
@@ -316,15 +331,13 @@ class IAGeminiBibo:
                     dados_aprendidos["aprendizado"] = ordenar_fatos(fatos, estrutura.get("relevantes"))
                 except (ValueError, TypeError):
                     texto = ""
-            elif catalogo is None and texto.lstrip().startswith(("{", "[")) and not texto.lstrip().startswith("[[bibou:"):
+            elif catalogo is None and texto.lstrip().startswith(("{", "[")) and not texto.lstrip().startswith("[["):
                 # A rota de conversa recebe texto. Um envelope de acoes pertence ao classificador.
                 texto = ""
+            expressao = None
             if catalogo is None:
-                texto = suavizar_rotulos(texto, pergunta)
-                texto = validar_emojis_bibou(texto)
-                if not preservar_formato(texto, pergunta):
-                    texto = limitar_emojis_bibou(texto)
-                texto = texto.strip()
+                texto, expressao = limpar_expressao_gerada(texto)
+                texto = suavizar_rotulos(texto, pergunta).strip()
             else:
                 texto = texto.strip()
 
@@ -336,13 +349,15 @@ class IAGeminiBibo:
             self.motivo = "disponivel"
             return {
                 "texto": texto,
-                "expressao": "neutro",
+                "expressao": expressao or "neutro",
                 "origem": "gemini",
+                **({"expressao_marcada": True} if expressao else {}),
                 **dados_aprendidos
             }
 
         except (ServerError, ClientError) as erro:
             codigo = erro.code
+            self.ultimo_status_http = codigo if type(codigo) is int and 400 <= codigo <= 599 else None
             if codigo in (408, 504):
                 return self._pausar("tempo_esgotado", self._espera_servidor(erro, 10))
             if codigo == 429 or isinstance(erro, ServerError):
@@ -362,9 +377,9 @@ class IAGeminiBibo:
                 return self._pausar("modelo_indisponivel", 60)
             self.motivo = "solicitacao_recusada"
             return self.resposta_local("O Gemini recusou a consulta. Confira a configuração da IA.", self.motivo)
-        except (TimeoutError, TimeoutException):
+        except ERROS_TIMEOUT:
             return self._pausar("tempo_esgotado", 10)
-        except (OSError, TransportError):
+        except ERROS_TRANSPORTE:
             return self._pausar("falha_conexao", 5)
         except Exception as erro:
             print("[GEMINI] Falha de integração:", type(erro).__name__)

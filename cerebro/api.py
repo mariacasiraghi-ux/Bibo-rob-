@@ -38,10 +38,11 @@ from cerebro.contas_memoria import (
     COOKIE, DURACAO_SESSAO, campos_perfil, criar_conta, encerrar_sessao, iniciar_sessao,
     perfil_autenticado, resumo_token, senha_valida, usuario_valido
 )
+from cerebro.consultas_perfil import campos_de_memorias
 from cerebro.aprendizado_conta import decidir_proposta, id_registro, registrar_memoria_manual, registrar_propostas
 from cerebro.ia_offline import modelo_local
 from cerebro.operacao import EVENTOS, configurar_logs, integridade, modo_operacao
-from cerebro.sintese_local import modelo_configurado, sintetizar
+from cerebro.sintese_local import diagnostico_piper, modelo_configurado, sintetizar
 from cerebro.migracao_memoria import identificador, ler_memoria_python, migrar, simular_migracao, validar_categorias
 
 app = Flask(__name__)
@@ -152,7 +153,11 @@ def voz_sintetizada():
         return jsonify({"erro": "Piper local não configurado."}), 503
     try:
         audio = sintetizar(modelo, dados["texto"], estilo, velocidade, volume)
-    except Exception:
+    except (ImportError, OSError, ValueError):
+        return jsonify({"erro": "O Piper não conseguiu abrir o modelo pt-BR ou suas dependências.",
+                        "codigo": diagnostico_piper()}), 503
+    except Exception as erro:
+        print("[PIPER] Falha na síntese:", type(erro).__name__)
         return jsonify({"erro": "O motor Piper local está indisponível."}), 503
     if audio is None:
         return jsonify({"erro": "O motor Piper está ocupado."}), 503
@@ -691,6 +696,7 @@ def diagnostico():
         "sqlite": integridade(banco.caminho, completa=completo),
         "backups_locais": sum(1 for _ in pasta_backups.glob("bibou-*.sqlite3")),
         "ollama_configurado": bool(modelo_local()), "piper_configurado": modelo_configurado() is not None,
+        "piper_estado": diagnostico_piper(),
         "gemini": ia.estado(bool(obter_chave_gemini())) if ia else {"estado": "local"}
     }
     if modo == "desenvolvedor":
@@ -912,6 +918,9 @@ def conversar():
         return jsonify({"erro": "Estado do navegador invalido."}), 400
     if perfil_real is not None and SENSIVEL.search(normalizar_aprendizado(mensagem)):
         navegador_offline = True
+    compartilhar_preferencias = dados.get("compartilhar_preferencias_gemini", False)
+    if type(compartilhar_preferencias) is not bool:
+        return jsonify({"erro": "Consentimento de preferências inválido."}), 400
     memoria_geral = dados.get("memoria_geral", [])
     aprender = dados.get("aprendizado", False)
     if type(aprender) is not bool or (aprender and not isinstance(perfil, dict)):
@@ -978,6 +987,7 @@ def conversar():
                                   if not declaracao_privada(item)]
 
     with conversa_lock if perfil_central is not None else nullcontext():
+        memorias_locais = (perfil or {}).get("memorias", [])
         lembrancas = []
         if consultar_sqlite and acesso_ao_banco_local() and Path(banco.caminho).is_file():
             try:
@@ -997,6 +1007,10 @@ def conversar():
                       and not declaracao_privada(campos[campo])}
             individuais = (banco.listar("memorias_individuais", perfil_central, limite=-1)
                            + banco.listar("aprendizados", perfil_central, limite=-1))
+            memorias_locais = [item["dados"]["texto"] for item in individuais
+                               if item["dados"].get("estado", "ativo") == "ativo"
+                               and item["dados"].get("chave", "").startswith("gosto:")
+                               and not declaracao_privada(item["dados"]["texto"])]
             if perfil_real is not None:
                 chaves_perfil = {"favorito:cor": "cor", "favorito:animal": "animal", "pessoal:apelido": "apelido",
                                  "favorito:comida": "comida", "projeto:nome": "projeto"}
@@ -1038,23 +1052,50 @@ def conversar():
             if ("personalidade" not in dados and isinstance(personalidade_salva, str)
                 and personalidade_salva in PERSONALIDADES):
                 personalidade = personalidade_salva
+        if perfil is not None:
+            for campo, valor in campos_de_memorias(memorias_locais).items():
+                perfil.setdefault(campo, valor)
+            if memorias_locais:
+                perfil["memorias"] = memorias_locais
+            if perfil_central is None:
+                lembrancas = lembrancas_relevantes(mensagem, [
+                    {"dados": {"texto": item}, "atualizado_em": 0} for item in memorias_locais
+                ]) or lembrancas
+        preferencias_online = {}
+        preferencia = (perfil or {}).get("preferencias")
+        if compartilhar_preferencias and preferencia and not SENSIVEL.search(normalizar_aprendizado(preferencia)):
+            preferencias_online["preferencias"] = preferencia
         descoberta = analisar(mensagem)
         fatos = descoberta["fatos"] if aprender else []
         if perfil_real is not None:
             registrar_propostas(banco, perfil_real, fatos, token)
-            fatos = []
-        observacao = (estado_para_raciocinio()
-                      if refere_ao_robo(texto_comando) or pedido_planejamento(texto_comando) else None)
-        historico = historico or []
-        resposta = bibo.responder(mensagem, historico=historico, estilo=estilo, perfil=perfil,
-                                  memoria_geral=memoria_geral, fatos=fatos, estado=observacao,
-                                  tom_personalidade=personalidade, origem_entrada=origem_entrada,
-                                  navegador_offline=navegador_offline or bool(perfil_real and descoberta["fatos"]),
-                                  contexto_local=contexto_local,
-                                  contexto_assunto=historico_do_assunto(mensagem, historico) if contexto_local else None,
-                                  lembrancas=lembrancas, consulta_lembrancas=consulta_memoria(mensagem))
-        if fatos:
-            resposta.setdefault("aprendizado", fatos)
+        fatos_locais = fatos if perfil_real is None else []
+        declaracao_perfil_local = (contexto_local and perfil_central is None and perfil is not None
+                                  and "aprendizado" in dados and descoberta["fatos"])
+        if declaracao_perfil_local:
+            texto = ("Entendi! Você pode confirmar essa informação como memória deste perfil."
+                     if aprender else "Entendi! O aprendizado está desativado neste perfil. "
+                     "Você pode ativá-lo em Pessoas para receber sugestões de memória.")
+            resposta = {"texto": texto, "origem": "memoria_local", "expressao": "feliz"}
+        else:
+            observacao = (estado_para_raciocinio()
+                          if refere_ao_robo(texto_comando) or pedido_planejamento(texto_comando) else None)
+            historico = historico or []
+            resposta = bibo.responder(
+                mensagem, historico=historico, estilo=estilo, perfil=perfil,
+                memoria_geral=memoria_geral, fatos=fatos_locais if not contexto_local else [], estado=observacao,
+                tom_personalidade=personalidade, origem_entrada=origem_entrada,
+                navegador_offline=navegador_offline or bool((perfil_real or contexto_local) and descoberta["fatos"]),
+                preferencias_online=preferencias_online, contexto_local=contexto_local,
+                contexto_assunto=historico_do_assunto(mensagem, historico) if contexto_local else None,
+                lembrancas=lembrancas, consulta_lembrancas=consulta_memoria(mensagem),
+            )
+        if fatos and resposta.get("origem") in ("contingencia", "ia_offline"):
+            destino = "Pessoas" if perfil_real else "a confirmação do navegador"
+            resposta.update(texto=f"Entendi! Você pode revisar a sugestão de memória em {destino}.",
+                            origem="memoria_local", expressao="feliz")
+        if fatos_locais:
+            resposta.setdefault("aprendizado", fatos_locais)
         if descoberta["propostas"] and (perfil_real is None or aprender):
             resposta["propostas_memoria"] = descoberta["propostas"]
         expressao = resposta.get("expressao")
@@ -1132,11 +1173,19 @@ def responder_intencao_local(tipo):
 
 
 def descrever_estado_virtual(tipo, estado):
+    if tipo == "movimentos":
+        movimento = estado["leituras"]["movimento"]
+        velocidade = movimento["velocidade"]
+        if type(velocidade) is not int or not 0 <= velocidade <= 100:
+            raise ValueError("Velocidade virtual inválida")
+        gesto = estado.get("gesto")
+        atividade = f"Gesto virtual: {gesto}." if isinstance(gesto, str) and gesto else ""
+        return f"Minha velocidade virtual está em {velocidade}%. {atividade}".strip()
     if tipo == "estado":
         operacional = estado["estado"]
         if not isinstance(operacional, str) or not operacional:
             raise ValueError("Estado operacional ausente")
-        return f"Estado atual: {operacional}."
+        return f"Estado atual: {operacional} (ESP32 virtual)."
 
     leituras = estado["leituras"]
     if tipo in ("bateria", "recarga"):

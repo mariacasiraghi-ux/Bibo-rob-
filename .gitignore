@@ -16,3 +16,10 @@ venv/
 /cerebro/bibou.sqlite3*
 /cerebro/.privado/
 /cerebro/backups/
+
+# Modelos, amostras de voz e dados locais
+*.onnx
+*.onnx.json
+*.wav
+*.sqlite3*
+*.log

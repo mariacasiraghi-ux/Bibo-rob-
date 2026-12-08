@@ -137,10 +137,12 @@ CONSULTAS_ESTADO = {tipo: re.compile(padrao) for tipo, padrao in {
         r"(?:quanto|quanta|quantos por cento|qual a porcentagem)(?: de)? (?:bateria|carga)"
         r"(?: (?:voce )?(?:tem|resta|sobrou|ainda tem))?|"
         r"como (?:esta|vai) (?:(?:a|sua|a sua) )?bateria|"
-        r"(?:voce )?ta com quanto de (?:bateria|carga)|(?:a |sua )?bateria"
+        r"(?:voce )?ta com quanto de (?:bateria|carga)|(?:a |sua )?bateria|"
+        r"(?:voce |ce )?tem (?:quanto|quanta)(?: de)? (?:bateria|carga)|"
+        r"(?:quanto|quanta) (?:bateria|carga) (?:o )?(?:bibou|bibo|robo) tem"
     ),
     "recarga": (
-        r"(?:voce )?(?:ja |ainda )?(?:esta|ta) (?:se )?(?:carregando|recarregando|na base|fora da base)|"
+        r"(?:voce |o bibou )?(?:ja |ainda )?(?:esta|ta) (?:se )?(?:carregando|recarregando|na base|fora da base)|"
         r"(?:voce )?precisa (?:se )?(?:recarregar|carregar|voltar (?:a|pra) base)|"
         r"(?:a |sua )?(?:bateria|carga) (?:ja )?(?:acabou de carregar|esta cheia|esta carregando|esta baixa|esta completa)|"
         r"(?:a |sua )?recarga|(?:como esta|qual (?:e )?o estado d[ae]) (?:a |sua )?recarga"
@@ -157,6 +159,7 @@ CONSULTAS_ESTADO = {tipo: re.compile(padrao) for tipo, padrao in {
         r"(?:como (?:esta|vai)|qual (?:e )?o estado d[ae]) (?:a |sua )?conexao(?: (?:do|com o) (?:esp32|simulador))?|"
         r"(?:a |sua )?conexao"
     ),
+    "movimentos": r"(?:movimentos? (?:atuais|atual)|(?:como|para onde) (?:voce )?(?:esta|ta) (?:andando|se movendo)|qual (?:e )?(?:o )?movimento atual)",
     "internet": r"(?:voce )?(?:esta|ta) (?:conectado|conectada) (?:a |na )?internet",
     "estado": (
         r"(?:qual (?:e )?)?(?:o )?(?:(?:seu )?(?:estado|status) (?:virtual|operacional)(?: (?:do bibou|do robo|do simulador))?|"
@@ -183,6 +186,9 @@ def interpretar_consulta_operacional(mensagem):
     texto = re.sub(r"^e\s*,\s*|^e\s+(?=(?:qual|quanto|como|voce|esta)\b)", "", texto)
     trecho = PEDIDO.sub("", texto)
     consulta = INTRODUCAO_ESTADO.sub("", INTRODUCAO_CONSULTA.sub("", trecho))
+    consulta = re.sub(r"\b(?:batera|bateriaa|batreia|baterai|battria)\b", "bateria", consulta)
+    consulta = re.sub(r"\b(?:conecao|conexaoo)\b", "conexao", consulta)
+    consulta = re.sub(r"\b(?:se ta|ce ta|c ta|voce tem ai)\b", "voce ta", consulta)
     return next((tipo for tipo, padrao in CONSULTAS_ESTADO.items() if padrao.fullmatch(consulta)), None)
 
 
